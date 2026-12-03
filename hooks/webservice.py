@@ -6,7 +6,7 @@ import socket
 import xbmc
 from database import dbio
 from emby import metadata, httpcache
-from helper import utils, context, playerops, pluginmenu, player, xmls, queue
+from helper import utils, context, playerops, pluginmenu, player, xmls, queue, subtitles
 DefaultVideoSettings = xmls.load_defaultvideosettings()
 SubtitlesLanguageDefault = (DefaultVideoSettings.get("SubtitlesLanguage") or "").lower()
 SubtitleEnableDefault = DefaultVideoSettings.get('ShowSubtitles', False)
@@ -880,63 +880,9 @@ def SubTitlesAdd(MetaData):
     else:
         SubtitleEnable = SubtitleEnableDefault
 
-    def is_default(Subtitle):
-        return Subtitle.get('Default', False) or Subtitle.get('default', False) or "(default" in str(Subtitle.get('DisplayTitle') or '').lower()
-
-    def is_default_ass(Subtitle):
-        return is_default(Subtitle) and str(Subtitle.get('Codec') or '').lower() in ("ass", "ssa")
-
-    def is_forced(Subtitle):
-        return Subtitle.get('Forced', False) or "forced" in str(Subtitle.get('DisplayTitle') or '').lower()
-
-    def matches_preference(Subtitle):
-        Title = str(Subtitle.get('DisplayTitle') or '').lower()
-        Language = str(Subtitle.get('language') or '').lower()
-        return bool(SubtitlesLanguageDefault) and (SubtitlesLanguageDefault in Title or SubtitlesLanguageDefault in Language or (SubtitlesLanguageDefault == "forced_only" and is_forced(Subtitle)))
-
-    def language_text(Subtitle):
-        return f"{Subtitle.get('DisplayTitle') or ''} {Subtitle.get('language') or ''}".lower()
-
-    def is_chinese(Subtitle):
-        Text = language_text(Subtitle)
-        return any(Marker in Text for Marker in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho")) or Text.startswith("zh") or " zh" in Text or "zh-" in Text or "zh_" in Text or Text.endswith(" chi") or "chi-" in Text or "chi_" in Text
-
-    def is_simplified_chinese(Subtitle):
-        Text = language_text(Subtitle)
-        return any(Marker in Text for Marker in ("simplified", "简体", "简中", "简体中文", "chs", "zh-cn", "zh_cn", "zh-hans", "zhhans"))
-
-    def is_traditional_chinese(Subtitle):
-        Text = language_text(Subtitle)
-        return any(Marker in Text for Marker in ("traditional", "繁體", "繁体", "繁體中文", "繁体中文", "cht", "zh-tw", "zh_tw", "zh-hant", "zhhant"))
-
-    Preference = (SubtitlesLanguageDefault or "").lower()
-    ChinesePreference = any(Marker in Preference for Marker in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho")) or Preference.startswith("zh") or Preference.startswith("chi ") or Preference.startswith("chi-") or Preference.startswith("chi_") or "zh-" in Preference or "zh_" in Preference or Preference == "chi"
-    TraditionalPreference = any(Marker in Preference for Marker in ("traditional", "繁體", "繁体", "cht", "zh-tw", "zh_tw", "zh-hant", "zhhant"))
-
-    PreferredSubtitle = None
-
-    # If Kodi's preferred subtitle language is Chinese, choose Simplified
-    # Chinese first (unless Traditional Chinese was explicitly requested).
-    if ChinesePreference:
-        if TraditionalPreference:
-            FirstChinese = is_traditional_chinese
-        else:
-            FirstChinese = is_simplified_chinese
-
-        PreferredSubtitle = next((Subtitle for Subtitle in SubtitleStreams if Subtitle['external'] and FirstChinese(Subtitle)), None)
-        PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if not Subtitle['external'] and FirstChinese(Subtitle)), None)
-        PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if Subtitle['external'] and is_chinese(Subtitle)), None)
-        PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if not Subtitle['external'] and is_chinese(Subtitle)), None)
-
-    # Prefer Emby's default track, especially ASS/SSA. A Kodi per-file selection
-    # is used as a fallback when Emby has no default/preferred stream.
-    if not PreferredSubtitle:
-        PreferredSubtitle = next((Subtitle for Subtitle in SubtitleStreams if Subtitle['external'] and is_default_ass(Subtitle)), None)
-        PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if not Subtitle['external'] and is_default_ass(Subtitle)), None)
-        PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if Subtitle['external'] and is_default(Subtitle)), None)
-        PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if not Subtitle['external'] and is_default(Subtitle)), None)
-        PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if Subtitle['external'] and matches_preference(Subtitle)), None)
-        PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if not Subtitle['external'] and matches_preference(Subtitle)), None)
+    # Shared with the native/direct-path subtitle task so HTTP and direct
+    # playback always choose the same default/Chinese subtitle.
+    PreferredSubtitle, ChinesePreference = subtitles.get_PreferredSubtitle(SubtitleStreams, SubtitlesLanguageDefault)
 
     PreferredSubtitleIndex = -1
 
@@ -977,12 +923,12 @@ def SubTitlesAdd(MetaData):
 
         PreferredSubtitleIndex = IndexMappingSubtitleEmby.get(str(PreferredSubtitle['Index']), -1)
 
-    LanguagePreferred = bool(SubtitlesLanguageDefault) and PreferredSubtitle is not None and (matches_preference(PreferredSubtitle) or (ChinesePreference and is_chinese(PreferredSubtitle)))
+    LanguagePreferred = subtitles.is_LanguagePreferred(PreferredSubtitle, SubtitlesLanguageDefault, ChinesePreference)
 
     if PreferredSubtitleIndex != -1:
         playerops.SelectSubtitle(PreferredSubtitleIndex)
 
-        if (is_default(PreferredSubtitle) and (utils.ForceDefaultSubtitle or not FileSettings or SubtitleIndexSelect == -1)) or LanguagePreferred:
+        if (subtitles.is_default(PreferredSubtitle) and (utils.ForceDefaultSubtitle or not FileSettings or SubtitleIndexSelect == -1)) or LanguagePreferred:
             SubtitleEnable = True
 
         playerops.EnableSubtitle(SubtitleEnable)

@@ -1,3 +1,9 @@
+12.5.2.14
+=============
+merge HTTP/WebDAV and direct-playback subtitle preference selection into helper/subtitles.py, and restyle the skip intro/credits dialogs as a dark glass card with the player's pink OSD accent
+
+
+
 12.5.2.13
 =============
 stability audit for the fork patches: guard the native subtitle task against playback changes/duplicate runs, tolerate a stale PlayingItem during the ISO fallback, normalize path-substitution matching, catch subtitle download failures, null-safe subtitle metadata parsing/preferences, and update the release action to v2
