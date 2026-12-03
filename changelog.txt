@@ -1,3 +1,9 @@
+12.5.2.13
+=============
+stability audit for the fork patches: guard the native subtitle task against playback changes/duplicate runs, tolerate a stale PlayingItem during the ISO fallback, normalize path-substitution matching, catch subtitle download failures, null-safe subtitle metadata parsing/preferences, and update the release action to v2
+
+
+
 12.5.2.12
 =============
 add native subtitle support for direct SMB/NFS/DAV video playback: download external Emby subtitles, apply Emby default/Chinese language preference and enable the selected subtitle while keeping direct playback

@@ -1233,11 +1233,11 @@ def get_SubstitutedPath(ServerId, Path):
     if not Substitutions or not Path:
         return ""
 
-    PathNormalized = Path.replace("\\", "/")
+    PathNormalized = normalize_Path(Path)
     PathCompare = PathNormalized.lower()
 
     for SubstitutionFrom, SubstitutionTo in Substitutions:
-        FromNormalized = SubstitutionFrom.replace("\\", "/").rstrip("/")
+        FromNormalized = normalize_Path(SubstitutionFrom)
 
         if not FromNormalized:
             continue

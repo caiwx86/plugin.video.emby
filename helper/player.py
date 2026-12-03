@@ -32,11 +32,12 @@ PlayingItemInit = {"EmbySessionData": {}, "IntroStartPositionTicks": 0, "IntroEn
 QueuedPlayingItem = {}
 MultiselectionDone = False
 MultiselectionTime = 0
+NativeSubtitleLastPlaySession = ""
 PlaylistIndexContent = -2
 EmbyPlaying = False
 SkipIntroJumpDone = False
 SkipCreditsJumpDone = False
-PlayerBusyDelay = 0 
+PlayerBusyDelay = 0
 Trailers = []
 ItemKodiSkipUpdate = []
 PlayerEventsQueue = queue.Queue()
@@ -195,12 +196,17 @@ def PlayerCommands():
                     MultiselectionTime = 0
                     xbmc.log("EMBY.helper.player: --< [ onAVStarted ] multisiection done", 1) # LOGINFO
                     QueuedFilename = QueuedPlayingItem.get("Filename", "")
+                    QueuedItemId = QueuedPlayingItem.get("EmbySessionData", {}).get("ItemId")
+                    QueuedPlaySessionId = QueuedPlayingItem.get("EmbySessionData", {}).get("PlaySessionId")
+                    PlayingItemId = PlayingItem.get("EmbySessionData", {}).get("ItemId")
+                    PlayingPlaySessionId = PlayingItem.get("EmbySessionData", {}).get("PlaySessionId")
 
                     # LoadISO only queues the ISO item; the direct ISO can start
                     # before the black placeholder consumed the flag. Let the
                     # normal initialization run for the ISO so Emby session,
-                    # progress and history are created.
-                    if PlayingItem["EmbySessionData"] or not QueuedFilename or utils.normalize_Path(FullPath) != utils.normalize_Path(QueuedFilename):
+                    # progress and history are created. A stale PlayingItem from
+                    # the previous playback must not suppress this.
+                    if (QueuedItemId and PlayingItemId == QueuedItemId and QueuedPlaySessionId and PlayingPlaySessionId == QueuedPlaySessionId) or not QueuedFilename or utils.normalize_Path(FullPath) != utils.normalize_Path(QueuedFilename):
                         continue
 
                     xbmc.log("EMBY.helper.player: [ onAVStarted ] initialize ISO/direct multiselection item", 1) # LOGINFO
@@ -1476,19 +1482,30 @@ def find_EmbyContent(FullPath, KodiId, KodiType):
     return 0, isAddonContent, isDynamic, "", [], {}
 
 def AddNativeSubtitles(KodiId, KodiType, EmbyId):
+    global NativeSubtitleLastPlaySession
+
     if KodiType not in ("movie", "episode", "musicvideo", "video", "videoversion"):
         return
 
-    if not PlayingItem["EmbyServer"] or not PlayingItem["EmbySessionData"]:
+    EmbyServer = PlayingItem.get("EmbyServer")
+    SessionData = PlayingItem.get("EmbySessionData") or {}
+
+    if not EmbyServer or not SessionData:
         return
 
-    if playerops.EmbyIdPlaying != int(EmbyId) or PlayingItem["EmbySessionData"].get("ItemId") != int(EmbyId):
+    if playerops.EmbyIdPlaying != int(EmbyId) or SessionData.get("ItemId") != int(EmbyId):
         return
 
-    ServerId = PlayingItem["EmbyServer"].ServerData['ServerId']
-    MediaSourceId = PlayingItem["EmbySessionData"].get("MediaSourceId")
+    PlaySessionId = SessionData.get("PlaySessionId", "")
+
+    if PlaySessionId and PlaySessionId == NativeSubtitleLastPlaySession:
+        return
+
+    NativeSubtitleLastPlaySession = PlaySessionId
+    ServerId = EmbyServer.ServerData['ServerId']
+    MediaSourceId = SessionData.get("MediaSourceId")
     Settings = xmls.load_defaultvideosettings()
-    SubtitlesLanguageDefault = Settings.get("SubtitlesLanguage", "").lower()
+    SubtitlesLanguageDefault = (Settings.get("SubtitlesLanguage") or "").lower()
     SubtitleEnableDefault = Settings.get("ShowSubtitles", False)
     FileSettings = None
     KodiFileId = None
@@ -1507,22 +1524,19 @@ def AddNativeSubtitles(KodiId, KodiType, EmbyId):
     SubtitleEnable = False
     SubtitleIndexSelect = -1
 
-    if FileSettings:
+    if FileSettings and len(FileSettings) > 9:
         SubtitleEnable = bool(FileSettings[9])
         SubtitleIndexSelect = FileSettings[7] if FileSettings[7] is not None else -1
     else:
         SubtitleEnable = SubtitleEnableDefault
 
     try:
-        MediaSources = PlayingItem["EmbyServer"].API.get_PlaybackInfo(EmbyId)
+        MediaSources = EmbyServer.API.get_PlaybackInfo(EmbyId)
     except Exception as Error:
         xbmc.log(f"EMBY.helper.player: Native subtitle metadata failed: {Error}", 2) # LOGWARNING
         return
 
-    if not MediaSources:
-        return
-
-    if playerops.EmbyIdPlaying != int(EmbyId):
+    if not MediaSources or playerops.EmbyIdPlaying != int(EmbyId):
         return
 
     MediaSource = next((Source for Source in MediaSources if Source.get("Id") == MediaSourceId), MediaSources[0])
@@ -1561,29 +1575,28 @@ def AddNativeSubtitles(KodiId, KodiType, EmbyId):
             return
 
         try:
-            BinaryData = PlayingItem["EmbyServer"].API.get_Subtitle_Binary(EmbyId, MediaSource.get("Id", MediaSourceId), Subtitle["Index"], Subtitle["Codec"])
+            BinaryData = EmbyServer.API.get_Subtitle_Binary(EmbyId, MediaSource.get("Id") or MediaSourceId, Subtitle["Index"], Subtitle["Codec"])
+
+            if not BinaryData:
+                continue
+
+            Language = Subtitle["language"]
+            Codec = Subtitle["Codec"]
+            Path = f"{utils.FolderEmbyTemp}{utils.valid_Filename(f'{CounterSubTitle}.{Language}.{Codec}')}"
+            utils.writeFile(Path, BinaryData)
+            SubtitleIndexAdded = playerops.AddSubtitle(Path)
+
+            if SubtitleIndexAdded != -1:
+                SubtitleAdded = True
+
+            if Subtitle is PreferredSubtitle:
+                PreferredSubtitleIndex = SubtitleIndexAdded
         except Exception as Error:
             xbmc.log(f"EMBY.helper.player: Native subtitle download failed: {Error}", 2) # LOGWARNING
-            continue
-
-        if not BinaryData:
-            continue
-
-        Language = Subtitle["language"]
-        Codec = Subtitle["Codec"]
-        Path = f"{utils.FolderEmbyTemp}{utils.valid_Filename(f'{CounterSubTitle}.{Language}.{Codec}')}"
-        utils.writeFile(Path, BinaryData)
-        SubtitleIndexAdded = playerops.AddSubtitle(Path)
-
-        if SubtitleIndexAdded != -1:
-            SubtitleAdded = True
-
-        if Subtitle is PreferredSubtitle:
-            PreferredSubtitleIndex = SubtitleIndexAdded
 
     if PreferredSubtitle and not PreferredSubtitle["external"]:
-        IndexMappingSubtitleEmby = dict(PlayingItem["IndexMappingSubtitleEmby"])
-        IndexMappingSubtitleKodi = dict(PlayingItem["IndexMappingSubtitleKodi"])
+        IndexMappingSubtitleEmby = dict(PlayingItem.get("IndexMappingSubtitleEmby", {}))
+        IndexMappingSubtitleKodi = dict(PlayingItem.get("IndexMappingSubtitleKodi", {}))
 
         if playerops.wait_AVStarted():
             _, _, _, UpdatedIndexMappingSubtitleEmby, _ = playerops.GetStreamInfo(IndexMappingSubtitleEmby, IndexMappingSubtitleKodi)
@@ -1592,6 +1605,9 @@ def AddNativeSubtitles(KodiId, KodiType, EmbyId):
                 IndexMappingSubtitleEmby = UpdatedIndexMappingSubtitleEmby
 
         PreferredSubtitleIndex = IndexMappingSubtitleEmby.get(str(PreferredSubtitle["Index"]), -1)
+
+    if playerops.EmbyIdPlaying != int(EmbyId) or (PlayingItem.get("EmbySessionData") or {}).get("ItemId") != int(EmbyId):
+        return
 
     LanguagePreferred = subtitles.is_LanguagePreferred(PreferredSubtitle, SubtitlesLanguageDefault, ChinesePreference)
 

@@ -19,7 +19,6 @@ on:
 
 permissions:
   contents: write
-  id-token: write
 
 jobs:
   release:
@@ -72,7 +71,7 @@ jobs:
 
       # ----- 4. 创建 Release 并上传附件 -----
       - name: 创建 Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.parse_metadata.outputs.VERSION }}
           name: v${{ steps.parse_metadata.outputs.VERSION }}

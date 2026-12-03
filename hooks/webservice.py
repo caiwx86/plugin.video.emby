@@ -8,7 +8,7 @@ from database import dbio
 from emby import metadata, httpcache
 from helper import utils, context, playerops, pluginmenu, player, xmls, queue
 DefaultVideoSettings = xmls.load_defaultvideosettings()
-SubtitlesLanguageDefault = DefaultVideoSettings.get("SubtitlesLanguage", "").lower()
+SubtitlesLanguageDefault = (DefaultVideoSettings.get("SubtitlesLanguage") or "").lower()
 SubtitleEnableDefault = DefaultVideoSettings.get('ShowSubtitles', False)
 sendOK = 'HTTP/1.1 200 OK\r\nServer: Emby-Next-Gen\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'.encode()
 sendNotFound = 'HTTP/1.1 404 Not Found\r\nServer: Emby-Next-Gen\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'.encode()
@@ -564,11 +564,20 @@ def LoadISO(MetaData, client): # native content
         player.PlaylistRemoveItemTime = 0
         client.send(sendOK)
     else:
-        player.MultiselectionDone = True
-        player.MultiselectionTime = time.time()
-        set_QueuedPlayingItem(MetaData, None)
-        player.replace_playlist_listitem(ListItem, MetaData['MediaSources'][MetaData['SelectionIndexMediaSource']][0]['Path'])
-        set_DelayedContent(MetaData['ETag'], get_MediaHandler(MetaData['Payload']), 1, MetaData['KodiId'])
+        try:
+            player.MultiselectionDone = True
+            player.MultiselectionTime = time.time()
+            set_QueuedPlayingItem(MetaData, None)
+            player.replace_playlist_listitem(ListItem, MetaData['MediaSources'][MetaData['SelectionIndexMediaSource']][0]['Path'])
+            set_DelayedContent(MetaData['ETag'], get_MediaHandler(MetaData['Payload']), 1, MetaData['KodiId'])
+        except Exception as Error:
+            xbmc.log(f"EMBY.hooks.webservice: LoadISO failed: {Error}", 3) # LOGERROR
+            player.MultiselectionDone = False
+            player.MultiselectionTime = 0
+            player.PlaylistRemoveItem = -1
+            player.PlaylistRemoveItemTime = 0
+            player.QueuedPlayingItem.clear()
+            client.send(sendOK)
 
 def build_Path(MetaData, Data):
     if "?" in Data:
@@ -872,21 +881,21 @@ def SubTitlesAdd(MetaData):
         SubtitleEnable = SubtitleEnableDefault
 
     def is_default(Subtitle):
-        return Subtitle.get('Default', False) or Subtitle.get('default', False) or "(default" in Subtitle.get('DisplayTitle', '').lower()
+        return Subtitle.get('Default', False) or Subtitle.get('default', False) or "(default" in str(Subtitle.get('DisplayTitle') or '').lower()
 
     def is_default_ass(Subtitle):
-        return is_default(Subtitle) and Subtitle.get('Codec', '').lower() in ("ass", "ssa")
+        return is_default(Subtitle) and str(Subtitle.get('Codec') or '').lower() in ("ass", "ssa")
 
     def is_forced(Subtitle):
-        return Subtitle.get('Forced', False) or "forced" in Subtitle.get('DisplayTitle', '').lower()
+        return Subtitle.get('Forced', False) or "forced" in str(Subtitle.get('DisplayTitle') or '').lower()
 
     def matches_preference(Subtitle):
-        Title = Subtitle.get('DisplayTitle', '').lower()
-        Language = Subtitle.get('language', '').lower()
+        Title = str(Subtitle.get('DisplayTitle') or '').lower()
+        Language = str(Subtitle.get('language') or '').lower()
         return bool(SubtitlesLanguageDefault) and (SubtitlesLanguageDefault in Title or SubtitlesLanguageDefault in Language or (SubtitlesLanguageDefault == "forced_only" and is_forced(Subtitle)))
 
     def language_text(Subtitle):
-        return f"{Subtitle.get('DisplayTitle', '')} {Subtitle.get('language', '')}".lower()
+        return f"{Subtitle.get('DisplayTitle') or ''} {Subtitle.get('language') or ''}".lower()
 
     def is_chinese(Subtitle):
         Text = language_text(Subtitle)
@@ -900,7 +909,7 @@ def SubTitlesAdd(MetaData):
         Text = language_text(Subtitle)
         return any(Marker in Text for Marker in ("traditional", "繁體", "繁体", "繁體中文", "繁体中文", "cht", "zh-tw", "zh_tw", "zh-hant", "zhhant"))
 
-    Preference = SubtitlesLanguageDefault.lower()
+    Preference = (SubtitlesLanguageDefault or "").lower()
     ChinesePreference = any(Marker in Preference for Marker in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho")) or Preference.startswith("zh") or Preference.startswith("chi ") or Preference.startswith("chi-") or Preference.startswith("chi_") or "zh-" in Preference or "zh_" in Preference or Preference == "chi"
     TraditionalPreference = any(Marker in Preference for Marker in ("traditional", "繁體", "繁体", "cht", "zh-tw", "zh_tw", "zh-hant", "zhhant"))
 
@@ -933,8 +942,13 @@ def SubTitlesAdd(MetaData):
 
     for CounterSubTitle, Subtitle in enumerate((Subtitle for Subtitle in SubtitleStreams if Subtitle['external']), 1):
         Language = Subtitle.get('language') or "undefined"
-        Codec = Subtitle.get('Codec', '')
-        BinaryData = utils.EmbyServers[MetaData['ServerId']].API.get_Subtitle_Binary(MetaData['EmbyId'], MediaSource[0]['Id'], Subtitle['Index'], Codec)
+        Codec = Subtitle.get('Codec') or "srt"
+
+        try:
+            BinaryData = utils.EmbyServers[MetaData['ServerId']].API.get_Subtitle_Binary(MetaData['EmbyId'], MediaSource[0]['Id'], Subtitle['Index'], Codec)
+        except Exception as Error:
+            xbmc.log(f"EMBY.hooks.webservice: Subtitle download failed: {Error}", 2) # LOGWARNING
+            continue
 
         if MetaData['EmbyId'] != EmbyIdCurrentlyPlaying: # check if Kodi is still playing the same file
             del BinaryData
