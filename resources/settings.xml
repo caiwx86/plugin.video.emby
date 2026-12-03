@@ -2257,6 +2257,21 @@
                     <default>false</default>
                     <control type="toggle"/>
                 </setting>
+                <setting label="33910" id="skipdialogstyle" type="integer" help="33911">
+                    <level>2</level>
+                    <default>0</default>
+                    <constraints>
+                        <options>
+                            <option label="33912">0</option>
+                            <option label="33913">1</option>
+                            <option label="33914">2</option>
+                            <option label="33915">3</option>
+                            <option label="33916">4</option>
+                            <option label="33917">5</option>
+                        </options>
+                    </constraints>
+                    <control type="spinner" format="integer"/>
+                </setting>
                 <setting label="33437" id="AssignEpisodePostersToTVShowPoster" type="boolean" help="33438">
                     <level>3</level>
                     <default>false</default>

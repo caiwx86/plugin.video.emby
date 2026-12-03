@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<window id="3301" type="dialog">
+    <defaultcontrol always="true">1</defaultcontrol>
+    <coordinates>
+        <system>1</system>
+        <posx>0</posx>
+        <posy>0</posy>
+    </coordinates>
+    <controls>
+        <control type="group">
+            <posx>1550</posx>
+            <posy>794</posy>
+            <width>330</width>
+            <height>64</height>
+
+            <animation effect="slide" start="60,0" end="0,0" time="300" tween="cubic" easing="out">WindowOpen</animation>
+            <animation effect="fade" start="0" end="100" time="300">WindowOpen</animation>
+            <animation effect="slide" start="0,0" end="60,0" time="220" tween="cubic" easing="in">WindowClose</animation>
+            <animation effect="fade" start="100" end="0" time="220">WindowClose</animation>
+
+            <control type="image">
+                <posx>-6</posx>
+                <posy>-6</posy>
+                <width>342</width>
+                <height>76</height>
+                <aspectratio>stretch</aspectratio>
+                <texture colordiffuse="33F02D6F" border="32">rounded_rect.png</texture>
+            </control>
+
+            <control type="image">
+                <posx>0</posx>
+                <posy>0</posy>
+                <width>330</width>
+                <height>64</height>
+                <aspectratio>stretch</aspectratio>
+                <texture colordiffuse="FFF02D6F" border="32">rounded_rect.png</texture>
+            </control>
+
+            <control type="image">
+                <posx>1</posx>
+                <posy>1</posy>
+                <width>328</width>
+                <height>62</height>
+                <aspectratio>stretch</aspectratio>
+                <texture colordiffuse="F20D0D0F" border="31">rounded_rect.png</texture>
+            </control>
+
+            <control type="button" id="1">
+                <posx>1</posx>
+                <posy>1</posy>
+                <width>328</width>
+                <height>62</height>
+                <align>center</align>
+                <aligny>center</aligny>
+                <font>font20</font>
+                <textcolor>FFF02D6F</textcolor>
+                <focusedcolor>FFFFFFFF</focusedcolor>
+                <texturefocus colordiffuse="33F02D6F" border="31">rounded_rect.png</texturefocus>
+                <texturenofocus colordiffuse="00FFFFFF" border="31">rounded_rect.png</texturenofocus>
+                <label>$ADDON[plugin.service.emby-next-gen 33417]</label>
+            </control>
+        </control>
+    </controls>
+</window>

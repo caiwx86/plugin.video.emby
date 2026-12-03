@@ -1,3 +1,9 @@
+12.5.2.15
+=============
+add a "Skip button style" setting with six skip intro/credits designs: glass card, minimal line, pink pill, cinema card, neon outline and top toast
+
+
+
 12.5.2.14
 =============
 merge HTTP/WebDAV and direct-playback subtitle preference selection into helper/subtitles.py, and restyle the skip intro/credits dialogs as a dark glass card with the player's pink OSD accent

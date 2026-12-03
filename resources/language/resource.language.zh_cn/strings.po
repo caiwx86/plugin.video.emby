@@ -3776,3 +3776,39 @@ msgstr "视频优先使用 SMB/NFS 直连"
 msgctxt "#33903"
 msgid "Enable direct playback for video files using SMB/NFS/DAV paths, including network paths from Emby library path substitution. When disabled, video uses the original plugin HTTP/WebDAV logic. Direct playback disables Emby cinema mode and transcoding for those files; subtitle handling is still performed by the plugin. A library resync and plugin restart are required after changing this option."
 msgstr "启用后视频使用 SMB/NFS/DAV 路径直连播放，包括 Emby 媒体库路径替换得到的网络路径；关闭后恢复插件原生 HTTP/WebDAV 逻辑。直连播放会使这些文件失去 Emby 影院模式和转码；字幕仍由插件处理。修改此选项后需要重新同步媒体库并重启插件。"
+
+msgctxt "#33910"
+msgid "跳过按钮样式"
+msgstr "跳过按钮样式"
+
+msgctxt "#33911"
+msgid "Choose the look of the skip intro/credits button."
+msgstr "选择跳过片头/片尾按钮的外观。"
+
+msgctxt "#33912"
+msgid "Glass card (pink accent)"
+msgstr "玻璃卡片（粉色强调）"
+
+msgctxt "#33913"
+msgid "Minimal line"
+msgstr "极简线条"
+
+msgctxt "#33914"
+msgid "Pink pill"
+msgstr "粉色胶囊"
+
+msgctxt "#33915"
+msgid "Cinema card"
+msgstr "影院卡片"
+
+msgctxt "#33916"
+msgid "Neon outline"
+msgstr "霓虹描边"
+
+msgctxt "#33917"
+msgid "Top toast"
+msgstr "顶部通知"
+
+msgctxt "#33918"
+msgid "Press OK to skip"
+msgstr "按 OK 跳过"

@@ -138,6 +138,7 @@ transcode_livetv_video = False
 transcode_livetv_audio = False
 transcode_select_audiostream = False
 skipintroembuarydesign = False
+skipdialogstyle = 0
 enableCinemaMovies = False
 enableCinemaEpisodes = False
 enableSkipIntro = False
@@ -1528,6 +1529,7 @@ def InitSettings():
     load_settings_bool('askSkipIntro')
     load_settings_bool('askSkipCredits')
     load_settings_bool('skipintroembuarydesign')
+    load_settings_int('skipdialogstyle')
     load_settings_bool('busyMsg')
     load_settings_bool('offlineMsg')
     load_settings_bool('AssignEpisodePostersToTVShowPoster')

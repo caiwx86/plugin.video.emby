@@ -3774,3 +3774,39 @@ msgstr ""
 msgctxt "#33903"
 msgid "Enable direct playback for video files using SMB/NFS/DAV paths, including network paths from Emby library path substitution. When disabled, video uses the original plugin HTTP/WebDAV logic. Direct playback disables Emby cinema mode and transcoding for those files; subtitle handling is still performed by the plugin. A library resync and plugin restart are required after changing this option."
 msgstr ""
+
+msgctxt "#33910"
+msgid "Skip button style"
+msgstr ""
+
+msgctxt "#33911"
+msgid "Choose the look of the skip intro/credits button."
+msgstr ""
+
+msgctxt "#33912"
+msgid "Glass card (pink accent)"
+msgstr ""
+
+msgctxt "#33913"
+msgid "Minimal line"
+msgstr ""
+
+msgctxt "#33914"
+msgid "Pink pill"
+msgstr ""
+
+msgctxt "#33915"
+msgid "Cinema card"
+msgstr ""
+
+msgctxt "#33916"
+msgid "Neon outline"
+msgstr ""
+
+msgctxt "#33917"
+msgid "Top toast"
+msgstr ""
+
+msgctxt "#33918"
+msgid "Press OK to skip"
+msgstr ""

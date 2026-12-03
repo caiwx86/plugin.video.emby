@@ -45,7 +45,19 @@ ItemsUpdateQueue = queue.Queue()
 DeleteContentQueue = queue.Queue()
 SkipIntroDialog = skipintrocredits.SkipIntro("script-emby-skipintrodialog.xml", *utils.CustomDialogParameters)
 SkipIntroDialogEmbuary = skipintrocredits.SkipIntro("script-emby-skipintrodialogembuary.xml", *utils.CustomDialogParameters)
+SkipIntroDialogMinimal = skipintrocredits.SkipIntro("script-emby-skipintrodialog-minimal.xml", *utils.CustomDialogParameters)
+SkipIntroDialogPink = skipintrocredits.SkipIntro("script-emby-skipintrodialog-pink.xml", *utils.CustomDialogParameters)
+SkipIntroDialogCinema = skipintrocredits.SkipIntro("script-emby-skipintrodialog-cinema.xml", *utils.CustomDialogParameters)
+SkipIntroDialogNeon = skipintrocredits.SkipIntro("script-emby-skipintrodialog-neon.xml", *utils.CustomDialogParameters)
+SkipIntroDialogToast = skipintrocredits.SkipIntro("script-emby-skipintrodialog-toast.xml", *utils.CustomDialogParameters)
 SkipCreditsDialog = skipintrocredits.SkipIntro("script-emby-skipcreditsdialog.xml", *utils.CustomDialogParameters)
+SkipCreditsDialogMinimal = skipintrocredits.SkipIntro("script-emby-skipcreditsdialog-minimal.xml", *utils.CustomDialogParameters)
+SkipCreditsDialogPink = skipintrocredits.SkipIntro("script-emby-skipcreditsdialog-pink.xml", *utils.CustomDialogParameters)
+SkipCreditsDialogCinema = skipintrocredits.SkipIntro("script-emby-skipcreditsdialog-cinema.xml", *utils.CustomDialogParameters)
+SkipCreditsDialogNeon = skipintrocredits.SkipIntro("script-emby-skipcreditsdialog-neon.xml", *utils.CustomDialogParameters)
+SkipCreditsDialogToast = skipintrocredits.SkipIntro("script-emby-skipcreditsdialog-toast.xml", *utils.CustomDialogParameters)
+SkipIntroDialogs = [SkipIntroDialog, SkipIntroDialogMinimal, SkipIntroDialogPink, SkipIntroDialogCinema, SkipIntroDialogNeon, SkipIntroDialogToast]
+SkipCreditsDialogs = [SkipCreditsDialog, SkipCreditsDialogMinimal, SkipCreditsDialogPink, SkipCreditsDialogCinema, SkipCreditsDialogNeon, SkipCreditsDialogToast]
 ForceStopKodiId = 0
 ForceStopCondition = threading.Condition(threading.Lock())
 ProgressBarEnable = -1
@@ -1070,12 +1082,14 @@ def PositionTracker():
                                 SkipIntroJumpDone = True
 
                                 if utils.askSkipIntro:
-                                    if utils.skipintroembuarydesign:
+                                    Style = get_SkipDialogStyle()
+
+                                    if Style == 0 and utils.skipintroembuarydesign:
                                         if utils.DebugLog: xbmc.log("EMBY.helper.player (DEBUG): --->[ SkipIntroDialogEmbuary ]", 1) # LOGDEBUG
                                         SkipIntroDialogEmbuary.show()
                                     else:
-                                        if utils.DebugLog: xbmc.log("EMBY.helper.player (DEBUG): --->[ SkipIntroDialog ]", 1) # LOGDEBUG
-                                        SkipIntroDialog.show()
+                                        if utils.DebugLog: xbmc.log(f"EMBY.helper.player (DEBUG): --->[ SkipIntroDialog/{Style} ]", 1) # LOGDEBUG
+                                        SkipIntroDialogs[Style].show()
                                 else:
                                     jump_Intro()
                                     LoopCounter = 0
@@ -1089,7 +1103,9 @@ def PositionTracker():
                                 SkipCreditsJumpDone = True
 
                                 if utils.askSkipCredits:
-                                    SkipCreditsDialog.show()
+                                    Style = get_SkipDialogStyle()
+                                    if utils.DebugLog: xbmc.log(f"EMBY.helper.player (DEBUG): --->[ SkipCreditsDialog/{Style} ]", 1) # LOGDEBUG
+                                    SkipCreditsDialogs[Style].show()
                                 else:
                                     jump_Credits()
                                     LoopCounter = 0
@@ -1132,19 +1148,21 @@ def jump_Credits():
     else:
         xbmc.log("EMBY.helper.player: Skip credits, invalid RunTimeTicks", 1) # LOGINFO
 
+def get_SkipDialogStyle():
+    Style = utils.skipdialogstyle
+    return Style if isinstance(Style, int) and 0 <= Style < len(SkipIntroDialogs) else 0
+
 def close_SkipIntroDialog():
-    if utils.skipintroembuarydesign:
-        if SkipIntroDialogEmbuary.dialog_open:
-            if utils.DebugLog: xbmc.log("EMBY.helper.player (DEBUG): ---<[ SkipIntroDialogEmbuary ]", 1) # LOGDEBUG
-            SkipIntroDialogEmbuary.close()
-    else:
-        if SkipIntroDialog.dialog_open:
+    for Dialog in SkipIntroDialogs + [SkipIntroDialogEmbuary]:
+        if Dialog.dialog_open:
             if utils.DebugLog: xbmc.log("EMBY.helper.player (DEBUG): ---<[ SkipIntroDialog ]", 1) # LOGDEBUG
-            SkipIntroDialog.close()
+            Dialog.close()
 
 def close_SkipCreditsDialog():
-    if SkipCreditsDialog.dialog_open:
-        SkipCreditsDialog.close()
+    for Dialog in SkipCreditsDialogs:
+        if Dialog.dialog_open:
+            if utils.DebugLog: xbmc.log("EMBY.helper.player (DEBUG): ---<[ SkipCreditsDialog ]", 1) # LOGDEBUG
+            Dialog.close()
 
 def load_queuePlayingItem():
     global PlayerBusyDelay
@@ -1655,9 +1673,11 @@ playerops.Shuffled[1] = Ret.get("shuffled", False)
 Ret = utils.SendJson("Player.GetProperties", '{"playerid": 2, "properties": ["repeat", "shuffled"]}', False).get('result', {})
 playerops.RepeatMode[2] = parse_repeat(Ret.get("repeat", "off"))
 playerops.Shuffled[2] = Ret.get("shuffled", False)
-SkipIntroDialog.set_JumpFunction(jump_Intro)
-SkipIntroDialogEmbuary.set_JumpFunction(jump_Intro)
-SkipCreditsDialog.set_JumpFunction(jump_Credits)
+for Dialog in SkipIntroDialogs + [SkipIntroDialogEmbuary]:
+    Dialog.set_JumpFunction(jump_Intro)
+
+for Dialog in SkipCreditsDialogs:
+    Dialog.set_JumpFunction(jump_Credits)
 utils.start_thread(PlayerCommands, ())
 utils.start_thread(PositionTracker, ())
 utils.start_thread(DeleteContent, ())
