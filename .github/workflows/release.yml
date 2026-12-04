@@ -1,85 +1,157 @@
-name: Build and Release
+name: Build & release (CoreELEC 21 / Kodi 21)
 
+# Every push to the development branch builds a CoreELEC 21 / Kodi 21
+# installable plugin zip and publishes it, including a Kodi file repository.
 on:
-  workflow_dispatch:
-    inputs:
-      draft:
-        description: '是否创建草稿（draft）Release'
-        required: false
-        default: false
-        type: boolean
-      prerelease:
-        description: '是否标记为预发布版'
-        required: false
-        default: false
-        type: boolean
   push:
-    tags:
-      - 'v*'
+    branches:
+      - next-gen-dev-python3
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-next-gen-dev-python3
+  cancel-in-progress: false
+
 jobs:
-  release:
+  build-release:
     runs-on: ubuntu-latest
-
     steps:
-      - name: 检出代码
+      - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      # ----- 1. 解析 addon.xml 获取 id 和 version -----
-      - name: 解析元数据
-        id: parse_metadata
+      - name: Resolve version
+        id: ver
         run: |
-          python -c "
+          set -euo pipefail
+          addon="$(python3 - <<'PY'
           import xml.etree.ElementTree as ET
-          import os
-          tree = ET.parse('addon.xml')
-          root = tree.getroot()
-          addon_id = root.get('id')
-          version = root.get('version')
-          if not addon_id:
-              raise SystemExit('addon.xml 中未找到 id 属性')
-          if not version:
-              raise SystemExit('addon.xml 中未找到 version 属性')
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
-              f.write(f'ID={addon_id}\n')
-              f.write(f'VERSION={version}\n')
-          "
-        shell: bash
+          root = ET.parse("addon.xml").getroot()
+          print(root.get("id"))
+          PY
+          )"
+          base="$(python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("addon.xml").getroot()
+          print(root.get("version"))
+          PY
+          )"
+          if [ -z "$addon" ] || [ -z "$base" ]; then
+            echo "addon.xml id/version not found" >&2
+            exit 1
+          fi
+          # Kodi add-on versions use at most four dotted numeric parts. Keep the
+          # first three parts and append the monotonic Actions run number so
+          # every commit produces a newer installable plugin.
+          base3="$(printf '%s' "$base" | cut -d. -f1-3)"
+          version="${base3}.${GITHUB_RUN_NUMBER}"
+          echo "addon=$addon" >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building $addon $version (base $base)"
 
-      # ----- 2. 显示解析到的信息（调试） -----
-      - name: 显示信息
-        run: |
-          echo "插件 ID: ${{ steps.parse_metadata.outputs.ID }}"
-          echo "版本号: ${{ steps.parse_metadata.outputs.VERSION }}"
-
-      - uses: actions/checkout@v4
-        with:
-          path: ${{ steps.parse_metadata.outputs.ID }}
-
-      # ----- 3. 打包，文件名 = ID-版本号.zip（连接符可自定义） -----
-      - name: 打包文件
-        run: |
-          zip -r "${{ steps.parse_metadata.outputs.ID }}-${{ steps.parse_metadata.outputs.VERSION }}.zip" \
-          "${{ steps.parse_metadata.outputs.ID }}" \
-          -x "${{ steps.parse_metadata.outputs.ID }}/.git/*" \
-          -x "${{ steps.parse_metadata.outputs.ID }}/.github/*" \
-          -x "${{ steps.parse_metadata.outputs.ID }}/.gitignore"
-        shell: bash
-
-      # ----- 4. 创建 Release 并上传附件 -----
-      - name: 创建 Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.parse_metadata.outputs.VERSION }}
-          name: v${{ steps.parse_metadata.outputs.VERSION }}
-          body: |
-            自动发布版本 v${{ steps.parse_metadata.outputs.VERSION }}
-            插件 ID: ${{ steps.parse_metadata.outputs.ID }}
-          files: ${{ steps.parse_metadata.outputs.ID }}-${{ steps.parse_metadata.outputs.VERSION }}.zip
-          draft: ${{ github.event.inputs.draft || false }}
-          prerelease: ${{ github.event.inputs.prerelease || false }}
+      - name: Skip if already released
+        id: check
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.ver.outputs.version }}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release v${{ steps.ver.outputs.version }} already exists - nothing to do."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build plugin zip and Kodi repository files
+        if: steps.check.outputs.exists != 'true'
+        run: |
+          set -euo pipefail
+          addon="${{ steps.ver.outputs.addon }}"
+          version="${{ steps.ver.outputs.version }}"
+          rm -rf build dist
+          mkdir -p "build/$addon" dist "dist/repo/zips"
+          rsync -a \
+            --exclude '.git'        --exclude '.github'    --exclude '.gitignore' \
+            --exclude 'build'       --exclude 'dist'       --exclude '.DS_Store' \
+            --exclude '__pycache__' --exclude '*.pyc'      --exclude '*.zip' \
+            ./ "build/$addon"/
+          # Stamp the packaged addon.xml with the release version.
+          python3 - "build/$addon/addon.xml" "$version" <<'PY'
+          import re
+          import sys
+          path, version = sys.argv[1], sys.argv[2]
+          text = open(path, encoding="utf-8").read()
+          new, count = re.subn(
+              r'(<addon\b[^>]*\bversion=")[^"]+"',
+              r'\g<1>' + version + '"',
+              text,
+              count=1,
+          )
+          if count != 1:
+              raise SystemExit("could not patch addon.xml version")
+          open(path, "w", encoding="utf-8").write(new)
+          PY
+          ( cd build && zip -qr "../dist/${addon}-${version}.zip" "$addon" )
+          cp "dist/${addon}-${version}.zip" "dist/repo/zips/"
+          # Kodi file-repository layout: addons.xml + md5 + zips/.
+          python3 - "build/$addon/addon.xml" > dist/repo/addons.xml <<'PY'
+          import re
+          import sys
+          text = open(sys.argv[1], encoding="utf-8").read()
+          text = re.sub(r'^\ufeff?\s*<\?xml[^>]*\?>\s*', '', text)
+          print('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
+          print('<addons>')
+          print(text.strip())
+          print('</addons>')
+          PY
+          md5sum dist/repo/addons.xml | awk '{print $1}' > dist/repo/addons.xml.md5
+          unzip -l "dist/${addon}-${version}.zip" | grep -qF "${addon}/addon.xml"
+          echo "Artifacts:"; ls -l dist dist/repo
+
+      - name: Create GitHub release
+        if: steps.check.outputs.exists != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          addon="${{ steps.ver.outputs.addon }}"
+          version="${{ steps.ver.outputs.version }}"
+          notes="$(git log --pretty='- %s' -n 20 | head -20)"
+          {
+            echo "CoreELEC 21 / Kodi 21 plugin build **v${version}**."
+            echo
+            echo "Install: download the zip below and use *Add-ons > Install from zip file* on CoreELEC/Kodi."
+            echo
+            echo "Kodi file source (auto-updates): https://raw.githubusercontent.com/$GITHUB_REPOSITORY/gh-pages/"
+            echo
+            echo "Changes:"
+            echo "$notes"
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "v${version}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "v${version} - CoreELEC 21 / Kodi 21" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            "dist/${addon}-${version}.zip" \
+            "dist/repo/addons.xml" \
+            "dist/repo/addons.xml.md5"
+
+      - name: Publish update repository to gh-pages
+        if: steps.check.outputs.exists != 'true'
+        run: |
+          set -euo pipefail
+          version="${{ steps.ver.outputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp -R dist/repo "$RUNNER_TEMP/kodi-repo"
+          git checkout --orphan gh-pages-release
+          git rm -rf . >/dev/null 2>&1 || true
+          git clean -fdx >/dev/null
+          cp -R "$RUNNER_TEMP/kodi-repo/." .
+          git add -A
+          git commit -m "Kodi repository: plugin.service.emby-next-gen v${version}"
+          git push -f origin "gh-pages-release:gh-pages"

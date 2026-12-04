@@ -1,3 +1,9 @@
+12.5.3.2
+=============
+add automatic CoreELEC 21 / Kodi 21 releases on every push to next-gen-dev-python3: versioned plugin zip, addons.xml/md5 and a gh-pages Kodi file source
+
+
+
 12.5.3.1
 =============
 sync upstream 12.5.3 and keep the fork patches: ISO/WebDAV playback, direct SMB/NFS/DAV playback and Emby path substitution, native/HTTP subtitle handling, playback progress/history, webservice priority queue, selectable skip dialogs and the release workflow
