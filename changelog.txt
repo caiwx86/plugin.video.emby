@@ -1,3 +1,18 @@
+12.5.3.1
+=============
+sync upstream 12.5.3 and keep the fork patches: ISO/WebDAV playback, direct SMB/NFS/DAV playback and Emby path substitution, native/HTTP subtitle handling, playback progress/history, webservice priority queue, selectable skip dialogs and the release workflow
+
+
+
+12.5.3
+=============
+add theme volume adjustment
+fix progress bug for native pvr content
+fix transperency (clearlogo, clearart, discart)
+fix progress issue for dynamic nodes
+fix livetv Emby server 4.11.0.19+ incompatibility
+
+
 12.5.2.15
 =============
 add a "Skip button style" setting with six skip intro/credits designs: glass card, minimal line, pink pill, cinema card, neon outline and top toast
