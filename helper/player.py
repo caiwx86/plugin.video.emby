@@ -241,6 +241,7 @@ def ThemeOSDPanelFocus():
                     xbmc.executeJSONRPC('{"jsonrpc":"2.0","method":"Input.ExecuteAction","params":{"action":"down"},"id":1}')
                     xbmc.sleep(60)
 
+                xbmc.executebuiltin(f"SetFocus({6006 if WindowId == 1146 else 6007})")
                 States[WindowId] = int(Index)
             except Exception as Error:
                 xbmc.log(f"EMBY.helper.player: theme OSD focus failed: {Error}", 2) # LOGWARNING
