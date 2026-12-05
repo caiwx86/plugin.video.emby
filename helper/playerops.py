@@ -292,14 +292,21 @@ def AddSubtitle(Path):
     return SubtitleIndexAdded
 
 def SelectSubtitle(Index):
+    if not wait_AVStarted():
+        xbmc.log(f"EMBY.helper.playerops: [ SelectSubtitle ] AVstart timeout: {Index}", 3) # LOGERROR
+        return False
+
     if XbmcPlayer.isPlaying():
         try:
             XbmcPlayer.setSubtitleStream(Index)
             xbmc.log(f"EMBY.helper.playerops: [ SelectSubtitle ] {Index}", 1) # LOGINFO
+            return True
         except:
             xbmc.log(f"EMBY.helper.playerops: [ SelectSubtitle ] failed {Index}", 1) # LOGINFO
     else:
         xbmc.log(f"EMBY.helper.playerops: [ SelectSubtitle ] failed, not playing {Index}", 1) # LOGINFO
+
+    return False
 
 def EnableSubtitle(Enable):
     if XbmcPlayer.isPlaying():

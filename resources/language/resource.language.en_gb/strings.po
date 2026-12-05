@@ -3099,14 +3099,6 @@ msgctxt "#33736"
 msgid "Transcode content when source resolution is above selected resolution"
 msgstr ""
 
-msgctxt "#33735"
-msgid "Resolution threshold"
-msgstr ""
-
-msgctxt "#33736"
-msgid "Transcode content when source resolution is above selected resolution"
-msgstr ""
-
 msgctxt "#33737"
 msgid "always"
 msgstr ""
@@ -3757,4 +3749,20 @@ msgstr ""
 
 msgctxt "#33899"
 msgid "Favorite Audio"
+msgstr ""
+
+msgctxt "#33900"
+msgid "Always enable the default subtitle"
+msgstr ""
+
+msgctxt "#33901"
+msgid "Force the Emby default subtitle to be enabled even if Kodi has a per-file subtitle selection or subtitles are disabled."
+msgstr ""
+
+msgctxt "#33902"
+msgid "Prefer direct SMB/NFS paths for video"
+msgstr ""
+
+msgctxt "#33903"
+msgid "Enable direct playback for video files using SMB/NFS/DAV paths, including network paths from Emby library path substitution. When disabled, video uses the original plugin HTTP/WebDAV logic. Direct playback disables Emby cinema mode and transcoding for those files; subtitle handling is still performed by the plugin. A library resync and plugin restart are required after changing this option."
 msgstr ""

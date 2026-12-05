@@ -144,7 +144,10 @@ def load_MetaData(Payload, isPicture, isAudio):
                             elif SubtitleStreamInfoIndex == 1:
                                 MediaSources[Index][3][SubtitleStreamIndex]['DisplayTitle'] = SubtitleStreamInfo
                             elif SubtitleStreamInfoIndex == 2:
-                                MediaSources[Index][3][SubtitleStreamIndex]['external'] = bool(int(SubtitleStreamInfo))
+                                try:
+                                    MediaSources[Index][3][SubtitleStreamIndex]['external'] = bool(int(SubtitleStreamInfo))
+                                except (TypeError, ValueError):
+                                    MediaSources[Index][3][SubtitleStreamIndex]['external'] = False
                             elif SubtitleStreamInfoIndex == 3:
                                 MediaSources[Index][3][SubtitleStreamIndex]['Index'] = SubtitleStreamInfo
                                 MediaSources[Index][0]['IndexMappingSubtitleEmby'][str(SubtitleStreamInfo)] = KodiStreamSubtitleIndex
@@ -153,7 +156,25 @@ def load_MetaData(Payload, isPicture, isAudio):
                             elif SubtitleStreamInfoIndex == 4:
                                 MediaSources[Index][3][SubtitleStreamIndex]['Codec'] = SubtitleStreamInfo
                             elif SubtitleStreamInfoIndex == 5:
-                                MediaSources[Index][3][SubtitleStreamIndex]['Forced'] = bool(int(SubtitleStreamInfo))
+                                try:
+                                    SubtitleValue = bool(int(SubtitleStreamInfo))
+                                except (TypeError, ValueError):
+                                    SubtitleValue = False
+
+                                # Six-field metadata was written by older fork builds
+                                # (default flag) and by upstream 12.5.x (forced flag).
+                                # Use the title to disambiguate forced tracks.
+                                SubtitleTitle = str(MediaSources[Index][3][SubtitleStreamIndex].get('DisplayTitle') or '').lower()
+
+                                if len(SubtitleStreamInfos) == 6 and SubtitleValue and "forced" in SubtitleTitle and "default" not in SubtitleTitle:
+                                    MediaSources[Index][3][SubtitleStreamIndex]['Forced'] = True
+                                else:
+                                    MediaSources[Index][3][SubtitleStreamIndex]['Default'] = SubtitleValue
+                            elif SubtitleStreamInfoIndex == 6:
+                                try:
+                                    MediaSources[Index][3][SubtitleStreamIndex]['Forced'] = bool(int(SubtitleStreamInfo))
+                                except (TypeError, ValueError):
+                                    MediaSources[Index][3][SubtitleStreamIndex]['Forced'] = False
 
     MetaData.update({'MediaSources': MediaSources, 'Payload': Payload, 'KodiType': MediaIdMapping[Data[0]], 'ServerId': ServerId, 'EmbyId': EmbyId, 'MediaType': Data[0], "DelayedContentSet": False, "SelectionIndexMediaSource": 0, "SelectionIndexVideoStream": 0, "SelectionIndexAudioStream": 0, "SelectionIndexSubtitleStream": -1})
     return MetaData
