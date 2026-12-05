@@ -10,6 +10,23 @@ minor sleep/wake improvement
 
 
 
+Fork patches (reapplied on upstream 12.5.4)
+=============
+complete mixed-library series metadata: use Emby premiere date/studios and first-episode video/audio stream details
+restore default audio language and default subtitle selection for ISO playback
+apply ISO audio/subtitle defaults after Blu-ray Java menus start the main feature
+honor ForceDefaultSubtitle when re-applying ISO subtitles
+fall back to Kodi UI language for ISO audio when audio language is original, using locale.language
+prefer Dolby, DTS, FLAC, AAC and then more audio channels for all movie/episode default audio selection
+CoreELEC 21 / Kodi 21 automatic release workflow
+native/direct SMB, NFS, WebDAV and HTTP video playback fixes
+ISO/HTTP playback and path substitution fixes
+subtitle preference, default and forced subtitle handling
+Emby progress/history updates for direct and ISO playback
+pre-85cb skip intro/credits dialog styling
+merged library://video/ folder node for mixed movie/TV libraries
+
+
 12.5.3
 =============
 add theme volume adjustment
