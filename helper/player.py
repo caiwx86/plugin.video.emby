@@ -1828,6 +1828,29 @@ def ISOStreamWatcher(KodiId, KodiType, PlaySessionId, EmbyId):
 
         xbmc.sleep(1000)
 
+def GetKodiSubtitleIndex(SubtitlesLanguageDefault):
+    try:
+        Result = utils.SendJson("Player.GetProperties", f'{{"playerid": {playerops.PlayerId}, "properties": ["subtitles"]}}', True)
+        KodiSubtitles = ((Result or {}).get("result") or {}).get("subtitles") or []
+    except Exception:
+        return -1
+
+    Streams = []
+    for Subtitle in KodiSubtitles:
+        Name = str(Subtitle.get("name") or "")
+        Streams.append({
+            "index": Subtitle.get("index"),
+            "language": Subtitle.get("language") or "undefined",
+            "DisplayTitle": Name,
+            "external": "(External)" in Name or "外挂" in Name,
+            "Default": bool(Subtitle.get("isdefault", False)),
+            "Forced": bool(Subtitle.get("isforced", False)),
+            "Codec": ""
+        })
+
+    Preferred, _ = subtitles.get_PreferredSubtitle(Streams, SubtitlesLanguageDefault)
+    return Preferred.get("index", -1) if Preferred else -1
+
 def AddNativeSubtitles(KodiId, KodiType, EmbyId):
     global NativeSubtitleLastPlaySession
 
@@ -1941,17 +1964,11 @@ def AddNativeSubtitles(KodiId, KodiType, EmbyId):
         except Exception as Error:
             xbmc.log(f"EMBY.helper.player: Native subtitle download failed: {Error}", 2) # LOGWARNING
 
-    if PreferredSubtitle and not PreferredSubtitle["external"]:
-        IndexMappingSubtitleEmby = dict(PlayingItem.get("IndexMappingSubtitleEmby", {}))
-        IndexMappingSubtitleKodi = dict(PlayingItem.get("IndexMappingSubtitleKodi", {}))
+    if playerops.wait_AVStarted():
+        KodiSubtitleIndex = GetKodiSubtitleIndex(SubtitlesLanguageDefault)
 
-        if playerops.wait_AVStarted():
-            _, _, _, UpdatedIndexMappingSubtitleEmby, _ = playerops.GetStreamInfo(IndexMappingSubtitleEmby, IndexMappingSubtitleKodi)
-
-            if UpdatedIndexMappingSubtitleEmby:
-                IndexMappingSubtitleEmby = UpdatedIndexMappingSubtitleEmby
-
-        PreferredSubtitleIndex = IndexMappingSubtitleEmby.get(str(PreferredSubtitle["Index"]), -1)
+        if KodiSubtitleIndex != -1:
+            PreferredSubtitleIndex = KodiSubtitleIndex
 
     if playerops.EmbyIdPlaying != int(EmbyId) or (PlayingItem.get("EmbySessionData") or {}).get("ItemId") != int(EmbyId):
         return
