@@ -1668,10 +1668,19 @@ def OpenRecoveredVideodbFile(IdName, KodiItemId):
     xbmc.sleep(1000)
     utils.SendJson("Player.Open", json.dumps({"item": {IdName: int(KodiItemId)}}), True)
 
+def RefreshThemeOSD():
+    try:
+        Value = str(time.time())
+        xbmc.executebuiltin(f"SetProperty(UID,{Value},1146)")
+        xbmc.executebuiltin(f"SetProperty(UID,{Value},1147)")
+    except Exception as Error:
+        xbmc.log(f"EMBY.helper.player: theme OSD refresh failed: {Error}", 2) # LOGWARNING
+
 def UpdateAudioState(KodiIndex):
     EmbyIndex = (PlayingItem.get("IndexMappingAudioKodi") or {}).get(str(KodiIndex))
     if EmbyIndex is not None:
         PlayingItem.setdefault("EmbySessionData", {})["AudioStreamIndex"] = EmbyIndex
+        RefreshThemeOSD()
 
 def UpdateSubtitleState(KodiIndex, Enabled, EmbyIndex=None):
     PlayingItem["SubtitleIndexKodi"] = KodiIndex
@@ -1680,6 +1689,7 @@ def UpdateSubtitleState(KodiIndex, Enabled, EmbyIndex=None):
 
     if not Enabled:
         SessionData["SubtitleStreamIndex"] = -1
+        RefreshThemeOSD()
         return
 
     if EmbyIndex is None:
@@ -1687,6 +1697,7 @@ def UpdateSubtitleState(KodiIndex, Enabled, EmbyIndex=None):
 
     if EmbyIndex is not None:
         SessionData["SubtitleStreamIndex"] = EmbyIndex
+        RefreshThemeOSD()
 
 def SelectDefaultAudio(KodiId, KodiType, EmbyId):
     if KodiType not in ("movie", "episode", "musicvideo", "video", "videoversion"):
@@ -1959,7 +1970,7 @@ def AddNativeSubtitles(KodiId, KodiType, EmbyId):
     SubtitleAdded = False
     CounterSubTitle = 0
 
-    for Subtitle in SubtitleStreams:
+    for Subtitle in ([] if PreferredSubtitle and not PreferredSubtitle["external"] else SubtitleStreams):
         if not Subtitle["external"]:
             continue
 
