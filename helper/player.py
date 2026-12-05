@@ -532,6 +532,39 @@ def PlayerCommands():
                 ProgressBarEnable = -1
                 set_PlayerId(EventData)
 
+                # Some Fuse3 widgets replay a library item through a smart
+                # playlist URL (videodb://...?...xsp=...). Kodi cannot demux
+                # that URL; resolve it once to the real library file.
+                if "item" in EventData:
+                    CurrentPath = str(EventData["item"].get("file") or playerops.GetPlayerFilepath())
+
+
+                    if CurrentPath.startswith("videodb://") and "xsp=" in CurrentPath:
+                        PathParts = CurrentPath.split("?", 1)[0].replace("videodb://", "", 1).strip("/").split("/")
+                        KodiItemType = ""
+                        KodiItemId = None
+
+                        if len(PathParts) >= 3 and PathParts[0] == "movies":
+                            KodiItemType = "movie"
+                            KodiItemId = PathParts[2]
+                        elif len(PathParts) >= 5 and PathParts[0] == "tvshows":
+                            KodiItemType = "episode"
+                            KodiItemId = PathParts[4]
+
+                        if KodiItemId:
+                            Method = "VideoLibrary.GetMovieDetails" if KodiItemType == "movie" else "VideoLibrary.GetEpisodeDetails"
+                            IdName = "movieid" if KodiItemType == "movie" else "episodeid"
+                            Result = utils.SendJson(Method, json.dumps({IdName: int(KodiItemId), "properties": ["file"]}), True)
+                            Details = (Result or {}).get("result", {})
+                            Details = Details.get("moviedetails") or Details.get("episodedetails") or {}
+                            ItemFile = Details.get("file")
+
+                            if ItemFile:
+                                xbmc.log(f"EMBY.helper.player: [ onPlay ] recover videodb path: {ItemFile}", 1) # LOGINFO
+                                xbmc.Player().stop()
+                                utils.start_thread(OpenRecoveredVideodbFile, (IdName, KodiItemId))
+                                continue
+
                 if CloseDialog:
                     utils.close_busyDialog(True)
                     CloseDialog = False
@@ -1630,6 +1663,10 @@ def find_EmbyContent(FullPath, KodiId, KodiType):
         return 0, isAddonContent, isDynamic, "", [], {}
 
     return 0, isAddonContent, isDynamic, "", [], {}
+
+def OpenRecoveredVideodbFile(IdName, KodiItemId):
+    xbmc.sleep(1000)
+    utils.SendJson("Player.Open", json.dumps({"item": {IdName: int(KodiItemId)}}), True)
 
 def SelectDefaultAudio(KodiId, KodiType, EmbyId):
     if KodiType not in ("movie", "episode", "musicvideo", "video", "videoversion"):
