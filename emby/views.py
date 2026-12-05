@@ -1,7 +1,7 @@
 from urllib.parse import quote
 import xbmcvfs
 import xbmc
-from helper import utils
+from helper import utils, mergedcache
 from database import dbio
 
 NodexIndexAlphabet = {"0": "02", "1": "03", "2": "04", "3": "05", "4": "06", "5": "07", "6": "08", "7": "09", "8": "10", "9": "11", "a": "12", "b": "13", "c": "14", "d": "15", "e": "16", "f": "17", "g": "18", "h": "19", "i": "20", "j": "21", "k": "22", "l": "23", "m": "24", "n": "25", "o": "26", "p": "27", "q": "28", "r": "29", "s": "30", "t": "31", "u": "32", "v": "33", "w": "34", "x": "35", "y": "36", "z": "37"}
@@ -350,6 +350,24 @@ class Views:
         self.PictureNodes = {}
         self.update_nodes()
 
+    def set_mixed_video_node(self, view, library_id):
+        # A folder node under library://video/ that redirects to the plugin's
+        # merged Movie+Series query. This is what skins can consume; a plain
+        # plugin folder is not visible under library://video/.
+        FilePath = f"special://profile/library/video/emby_video_{view['FilteredName']}.xml"
+        ServerId = self.ServerData['ServerId']
+        Name = utils.encode_XML(f"{view['Name']}(video)")
+        Path = f"plugin://plugin.video.emby-next-gen/?mode=browse&amp;query=MergedVideo&amp;id={library_id}&amp;parentid={library_id}&amp;libraryid={library_id}&amp;content=videos&amp;server={ServerId}&amp;contentsupported=video"
+        Data = '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n'
+        Data += '<node order="0" type="folder">\n'
+        Data += f'    <label>{Name}</label>\n'
+        Data += f'    <icon>{utils.encode_XML(view["Icon"])}</icon>\n'
+        Data += f'    <path>{Path}</path>\n'
+        Data += '</node>\n'
+        utils.writeFile(FilePath, Data.encode("utf-8"))
+        self.Nodes['NodesSynced'].append({'title': f"{view['Name']}(video)", 'path': f"library://video/emby_video_{view['FilteredName']}.xml/", 'icon': view['Icon']})
+        mergedcache.PrewarmLibrary(ServerId, library_id)
+
     def update_nodes(self):
         self.Nodes = {"NodesDynamic": [], "NodesSynced": []}
         self.PictureNodes = {}
@@ -392,8 +410,10 @@ class Views:
                             for media in ('movies', 'tvshows', 'music'):
                                 if media in ('movies', 'tvshows'):
                                     viewMod['Name'] = f"{view['Name']} ({media})"
+                                    viewMod['NameSuffix'] = True
                                 else:
                                     viewMod['Name'] = view['Name']
+                                    viewMod.pop('NameSuffix', None)
 
                                 viewMod['ContentType'] = media
 
@@ -418,6 +438,9 @@ class Views:
                     else:
                         add_xpsplaylist(view)
                         self.add_nodes(view, Dynamic)
+
+            if view['ContentType'] == 'mixed':
+                self.set_mixed_video_node(view, library_id)
 
         self.add_nodes({'ContentType': "rootaudio"}, False)
         self.add_nodes({'ContentType': "rootvideo"}, False)
@@ -526,10 +549,12 @@ class Views:
                 Data = '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n'
                 Data += '<node order="0">\n'
 
+                DisplayName = view['Name'] if view.get('NameSuffix') else f"{view['Name']} ({view['ContentType']})"
+
                 if Dynamic:
-                    Data += f'    <label>EMBY DYNAMIC: {utils.encode_XML(view["Name"])} ({view["ContentType"]})</label>\n'
+                    Data += f'    <label>EMBY DYNAMIC: {utils.encode_XML(DisplayName)}</label>\n'
                 else:
-                    Data += f'    <label>EMBY: {utils.encode_XML(view["Name"])} ({view["ContentType"]})</label>\n'
+                    Data += f'    <label>EMBY: {utils.encode_XML(DisplayName)}</label>\n'
 
                 Data += f'    <icon>{utils.encode_XML(view["Icon"])}</icon>\n'
                 Data += '</node>'
