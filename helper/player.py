@@ -34,6 +34,59 @@ MultiselectionDone = False
 MultiselectionTime = 0
 NativeSubtitleLastPlaySession = ""
 PlaylistIndexContent = -2
+DefaultAudioLastPlaySession = ""
+
+def AudioFormatRank(Stream):
+    Codec = str(Stream.get("Codec") or "").lower()
+
+    if any(Token in Codec for Token in ("truehd", "atmos", "eac3", "ac3", "ac4", "ddp", "dolby")):
+        return 4
+    if "dts" in Codec:
+        return 3
+    if "flac" in Codec:
+        return 2
+    if "aac" in Codec:
+        return 1
+
+    return 0
+
+def IsChineseAudio(Stream):
+    Text = f"{Stream.get('Language') or ''} {Stream.get('DisplayTitle') or ''}".lower()
+    return any(Token in Text for Token in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho", "chi", "zh")) or Text.startswith("zh")
+
+def NormalizeAudioStream(Stream):
+    return {
+        "Index": Stream.get("Index", Stream.get("index")),
+        "Language": Stream.get("Language") or Stream.get("language") or "",
+        "DisplayTitle": Stream.get("DisplayTitle") or Stream.get("name") or "",
+        "Codec": Stream.get("Codec") or Stream.get("codec") or "",
+        "Channels": int(Stream.get("Channels") or Stream.get("channels") or 0),
+        "BitRate": int(Stream.get("BitRate") or Stream.get("bitrate") or 0),
+        "IsDefault": bool(Stream.get("IsDefault", Stream.get("isdefault", False)))
+    }
+
+def SelectBestAudio(Streams, Preference):
+    Streams = [NormalizeAudioStream(Stream) for Stream in Streams]
+
+    if not Streams:
+        return None
+
+    Matching = []
+
+    if Preference and Preference not in ("original", "none"):
+        if any(Token in Preference for Token in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho")) or Preference.startswith("zh") or Preference.startswith("chi"):
+            Matching = [Stream for Stream in Streams if IsChineseAudio(Stream)]
+        else:
+            Matching = [Stream for Stream in Streams if Preference in f"{Stream['Language']} {Stream['DisplayTitle']}".lower()]
+
+    if not Matching:
+        Matching = [Stream for Stream in Streams if Stream["IsDefault"]]
+
+    if not Matching:
+        Matching = Streams[:1]
+
+    return max(Matching, key=lambda Stream: (AudioFormatRank(Stream), Stream["Channels"], Stream["BitRate"]))
+
 EmbyPlaying = False
 SkipIntroJumpDone = False
 SkipCreditsJumpDone = False
@@ -355,8 +408,9 @@ def PlayerCommands():
                 # Init Playback
                 init_EmbyPlayback()
 
+                utils.start_thread(SelectDefaultAudio, (KodiId, KodiType, EmbyId))
+
                 if IsISO:
-                    utils.start_thread(SelectDefaultAudio, (KodiId, KodiType, EmbyId))
                     utils.start_thread(ISOStreamWatcher, (KodiId, KodiType, (PlayingItem.get("EmbySessionData") or {}).get("PlaySessionId", "")))
 
                 if not isAddonContent or IsISO:
@@ -1494,6 +1548,12 @@ def SelectDefaultAudio(KodiId, KodiType, EmbyId):
     if not EmbyServer or not SessionData:
         return
 
+    global DefaultAudioLastPlaySession
+    PlaySessionId = SessionData.get("PlaySessionId", "")
+
+    if PlaySessionId and PlaySessionId == DefaultAudioLastPlaySession:
+        return
+
     if not playerops.wait_AVStarted():
         return
 
@@ -1534,23 +1594,7 @@ def SelectDefaultAudio(KodiId, KodiType, EmbyId):
     if not AudioStreams:
         return
 
-    def StreamText(Stream):
-        return f"{Stream.get('Language') or ''} {Stream.get('DisplayTitle') or ''}".lower()
-
-    def IsChinese(Stream):
-        Text = StreamText(Stream)
-        return any(Marker in Text for Marker in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho", "chi", "zh")) or Text.startswith("zh")
-
-    SelectedAudio = None
-
-    if Preference and Preference not in ("original", "none"):
-        if any(Marker in Preference for Marker in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho")) or Preference.startswith("zh") or Preference.startswith("chi"):
-            SelectedAudio = next((Stream for Stream in AudioStreams if IsChinese(Stream)), None)
-        else:
-            SelectedAudio = next((Stream for Stream in AudioStreams if Preference in StreamText(Stream)), None)
-
-    if not SelectedAudio:
-        SelectedAudio = next((Stream for Stream in AudioStreams if Stream.get("IsDefault", False)), None)
+    SelectedAudio = SelectBestAudio(AudioStreams, Preference)
 
     if not SelectedAudio:
         return
@@ -1559,11 +1603,12 @@ def SelectDefaultAudio(KodiId, KodiType, EmbyId):
     KodiIndex = IndexMappingAudioEmby.get(str(SelectedAudio.get("Index")))
 
     if KodiIndex is None:
-        KodiIndex = AudioStreams.index(SelectedAudio)
+        KodiIndex = next((Index for Index, Stream in enumerate(AudioStreams) if str(Stream.get("Index", Stream.get("index"))) == str(SelectedAudio.get("Index"))), None)
 
     if playerops.PlayerId == -1:
         return
 
+    DefaultAudioLastPlaySession = PlaySessionId
     utils.SendJson("Player.SetAudioStream", f'{{"playerid": {playerops.PlayerId}, "stream": {int(KodiIndex)}}}', True)
     xbmc.log(f"EMBY.helper.player: [ SelectDefaultAudio ] {SelectedAudio.get('Language')} / {SelectedAudio.get('DisplayTitle')} / {KodiIndex}", 1) # LOGINFO
 
@@ -1604,20 +1649,11 @@ def ISOStreamWatcher(KodiId, KodiType, PlaySessionId):
                         Preference = str(xbmc.getLanguage(xbmc.ISO_639_1) or "").lower()
                     except Exception:
                         Preference = ""
-            PreferredAudio = None
+            PreferredAudio = SelectBestAudio(AudioStreams, Preference)
 
-            if Preference and Preference not in ("original", "none"):
-                if any(Marker in Preference for Marker in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho")) or Preference.startswith("zh") or Preference.startswith("chi"):
-                    PreferredAudio = next((Stream for Stream in AudioStreams if any(Marker in f"{Stream.get('language', '')} {Stream.get('name', '')}".lower() for Marker in ("chinese", "chi", "zho", "zh", "中文", "汉语"))), None)
-                else:
-                    PreferredAudio = next((Stream for Stream in AudioStreams if Preference in f"{Stream.get('language', '')} {Stream.get('name', '')}".lower()), None)
-
-            if not PreferredAudio:
-                PreferredAudio = next((Stream for Stream in AudioStreams if Stream.get("isdefault", False)), None)
-
-            if PreferredAudio and PreferredAudio.get("index") is not None:
-                utils.SendJson("Player.SetAudioStream", f'{{"playerid": {playerops.PlayerId}, "stream": {int(PreferredAudio["index"])}}}', True)
-                xbmc.log(f"EMBY.helper.player: [ ISOStreamWatcher ] audio {PreferredAudio.get('language')} / {PreferredAudio.get('index')}", 1) # LOGINFO
+            if PreferredAudio and PreferredAudio.get("Index") is not None:
+                utils.SendJson("Player.SetAudioStream", f'{{"playerid": {playerops.PlayerId}, "stream": {int(PreferredAudio["Index"])}}}', True)
+                xbmc.log(f"EMBY.helper.player: [ ISOStreamWatcher ] audio {PreferredAudio.get('Language')} / {PreferredAudio.get('Codec')} / {PreferredAudio.get('Channels')}ch / {PreferredAudio.get('Index')}", 1) # LOGINFO
 
             Settings = xmls.load_defaultvideosettings()
             SubtitlePreference = str(Settings.get("SubtitlesLanguage") or "").lower()
