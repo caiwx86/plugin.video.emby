@@ -12,7 +12,12 @@ def is_forced(Subtitle):
 
 def is_chinese(Subtitle):
     Text = language_text(Subtitle)
-    return any(Marker in Text for Marker in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho")) or Text.startswith("zh") or " zh" in Text or "zh-" in Text or "zh_" in Text or Text.endswith(" chi") or "chi-" in Text or "chi_" in Text
+    Language = str(Subtitle.get('language') or '').lower()
+
+    if Language in ("chi", "zho", "zh", "chs", "cht", "zh-cn", "zh_cn", "zh-tw", "zh_tw", "zh-hans", "zh-hant"):
+        return True
+
+    return any(Marker in Text for Marker in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho", "chs", "cht")) or Text.startswith("zh") or " zh" in Text or "zh-" in Text or "zh_" in Text or Text.endswith(" chi") or "chi-" in Text or "chi_" in Text
 
 def is_simplified_chinese(Subtitle):
     Text = language_text(Subtitle)
@@ -31,26 +36,24 @@ def get_PreferredSubtitle(SubtitleStreams, SubtitlesLanguageDefault):
     Preference = (SubtitlesLanguageDefault or "").lower()
     ChinesePreference = any(Marker in Preference for Marker in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho")) or Preference.startswith("zh") or Preference.startswith("chi ") or Preference.startswith("chi-") or Preference.startswith("chi_") or "zh-" in Preference or "zh_" in Preference or Preference == "chi"
     TraditionalPreference = any(Marker in Preference for Marker in ("traditional", "繁體", "繁体", "cht", "zh-tw", "zh_tw", "zh-hant", "zhhant"))
+    Defaults = [Subtitle for Subtitle in SubtitleStreams if is_default(Subtitle)]
     PreferredSubtitle = None
 
-    if ChinesePreference:
-        if TraditionalPreference:
-            FirstChinese = is_traditional_chinese
+    # Highest priority: CoreELEC/Kodi preferred subtitle language.
+    if Preference and Preference not in ("original", "none"):
+        if ChinesePreference:
+            FirstChinese = is_traditional_chinese if TraditionalPreference else is_simplified_chinese
+            PreferredSubtitle = next((Subtitle for Subtitle in SubtitleStreams if Subtitle.get('external', False) and FirstChinese(Subtitle)), None)
+            PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if not Subtitle.get('external', False) and FirstChinese(Subtitle)), None)
+            PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if Subtitle.get('external', False) and is_chinese(Subtitle)), None)
+            PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if not Subtitle.get('external', False) and is_chinese(Subtitle)), None)
         else:
-            FirstChinese = is_simplified_chinese
+            PreferredSubtitle = next((Subtitle for Subtitle in SubtitleStreams if Subtitle.get('external', False) and matches_preference(Subtitle, SubtitlesLanguageDefault)), None)
+            PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if not Subtitle.get('external', False) and matches_preference(Subtitle, SubtitlesLanguageDefault)), None)
 
-        PreferredSubtitle = next((Subtitle for Subtitle in SubtitleStreams if Subtitle.get('external', False) and FirstChinese(Subtitle)), None)
-        PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if not Subtitle.get('external', False) and FirstChinese(Subtitle)), None)
-        PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if Subtitle.get('external', False) and is_chinese(Subtitle)), None)
-        PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if not Subtitle.get('external', False) and is_chinese(Subtitle)), None)
-
-    if not PreferredSubtitle:
-        PreferredSubtitle = next((Subtitle for Subtitle in SubtitleStreams if Subtitle.get('external', False) and is_default_ass(Subtitle)), None)
-        PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if not Subtitle.get('external', False) and is_default_ass(Subtitle)), None)
-        PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if Subtitle.get('external', False) and is_default(Subtitle)), None)
-        PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if not Subtitle.get('external', False) and is_default(Subtitle)), None)
-        PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if Subtitle.get('external', False) and matches_preference(Subtitle, SubtitlesLanguageDefault)), None)
-        PreferredSubtitle = PreferredSubtitle or next((Subtitle for Subtitle in SubtitleStreams if not Subtitle.get('external', False) and matches_preference(Subtitle, SubtitlesLanguageDefault)), None)
+    # Second priority: Emby's default subtitle.
+    if not PreferredSubtitle and Defaults:
+        PreferredSubtitle = next((Subtitle for Subtitle in Defaults if Subtitle.get('external', False)), Defaults[0])
 
     return PreferredSubtitle, ChinesePreference
 
