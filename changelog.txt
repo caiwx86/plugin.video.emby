@@ -1,3 +1,9 @@
+12.5.3.38
+=============
+keep the mixed-library Series/Season/Episode flow entirely inside the plugin: Series uses MergedSeason, seasons use the plugin Episode query, and no videodb jump is used from the merged library://video/ node
+
+
+
 12.5.3.4
 =============
 consolidate the fork changes from 4b17ec96 onward, keep the upstream 12.5.3 sync, direct/ISO/subtitle/progress fixes and automatic release workflow; keep the pre-85cb skip intro/credits beautification and remove the later style variants

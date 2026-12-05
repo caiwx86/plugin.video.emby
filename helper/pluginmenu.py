@@ -193,6 +193,13 @@ def browse(Handle, Id, query, ParentId, Content, ServerId, LibraryId, ContentSup
         ParentId = Id
         Unsorted = True
         RequestParams = (ParentId, ("Audio", "MusicVideo", "Video", "Episode", "Movie"), True, Extras, False, LibraryId)
+    elif query == 'MergedVideo':
+        Extras.update({"SortBy": "SortName"})
+        RequestParams = (ParentId, ("Movie", "Series"), True, Extras, False, LibraryId)
+    elif query == 'MergedSeason':
+        ParentId = Id
+        Extras.update({"SortBy": "SortName"})
+        RequestParams = (ParentId, ("Season",), True, Extras, False, LibraryId)
     elif query == "Video":
         Extras.update({"SortBy": "SortName"})
         RequestParams = (ParentId, ("Video",), True, Extras, False, LibraryId)
@@ -320,13 +327,38 @@ def browse(Handle, Id, query, ParentId, Content, ServerId, LibraryId, ContentSup
         Doublesfilter = set()
         RequestParams[3]["ContentSupported"] = ContentSupported # Update "Extra" Param
 
-        for Index, Item in enumerate(utils.EmbyServers[ServerId].API.get_Items_dynamic(*RequestParams), 1):
-            if query == "PlaylistStaggered":
-                sort_Item(Item, Doublesfilter, SortItems, True, Index)
-            else:
-                sort_Item(Item, Doublesfilter, SortItems, False, 0)
+        if query == "MergedVideo":
+            for Item in utils.EmbyServers[ServerId].API.get_Items_dynamic(*RequestParams):
+                if Item['Type'] == "Series":
+                    # Keep Series as a plugin folder so clicking it stays in
+                    # the add-on and opens the normal Season/Episode flow.
+                    common.set_KodiArtwork(Item, ServerId, True)
+                    Artwork = Item.get('KodiArtwork', {}).get('poster') or IconMapping["Series"]
+                    params = {'id': Item['Id'], 'mode': 'browse', 'query': 'MergedSeason', 'server': ServerId, 'parentid': ParentId, 'content': Content, 'libraryid': LibraryId, 'contentsupported': 'video'}
+                    add_ListItem(ItemsListings, Item['Name'], f"plugin://plugin.video.emby-next-gen/?{urlencode(params)}", Artwork, "")
+                else:
+                    ContentSupported = load_ListItem(ParentId, Item, ServerId, ItemsListings, Content, LibraryId, ContentSupported)
 
-        ContentLoaded, WindowIdCheck, ContentSupported = group_Content(SortItems, ItemsListings, Content, ParentId, ServerId, LibraryId, Unsorted, Id, ContentSupported, WindowId, WindowIdCheck)
+            ContentLoaded = "files"
+        elif query == "MergedSeason":
+            for Item in utils.EmbyServers[ServerId].API.get_Items_dynamic(*RequestParams):
+                if Item['Type'] != "Season":
+                    continue
+
+                common.set_KodiArtwork(Item, ServerId, True)
+                Artwork = Item.get('KodiArtwork', {}).get('poster') or IconMapping["Season"]
+                params = {'id': Item['Id'], 'mode': 'browse', 'query': 'Episode', 'server': ServerId, 'parentid': ParentId, 'content': Content, 'libraryid': LibraryId, 'contentsupported': 'video'}
+                add_ListItem(ItemsListings, Item['Name'], f"plugin://plugin.video.emby-next-gen/?{urlencode(params)}", Artwork, "")
+
+            ContentLoaded = "files"
+        else:
+            for Index, Item in enumerate(utils.EmbyServers[ServerId].API.get_Items_dynamic(*RequestParams), 1):
+                if query == "PlaylistStaggered":
+                    sort_Item(Item, Doublesfilter, SortItems, True, Index)
+                else:
+                    sort_Item(Item, Doublesfilter, SortItems, False, 0)
+
+            ContentLoaded, WindowIdCheck, ContentSupported = group_Content(SortItems, ItemsListings, Content, ParentId, ServerId, LibraryId, Unsorted, Id, ContentSupported, WindowId, WindowIdCheck)
 
     Content = ContentLoaded or Content
 
