@@ -10,7 +10,7 @@ from database import dbio
 from emby import listitem
 from core import common
 from hooks import favorites
-from . import utils, xmls, artworkcache, cache
+from . import utils, xmls, artworkcache, cache, mergedcache
 
 letters = ("0-9", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z")
 MappingContentKodi = {"movies": "movies", "Video": "videos", "Season": "seasons", "Episode": "episodes", "Series": "tvshows", "Movie": "movies", "Photo": "images", "PhotoAlbum": "images", "MusicVideo": "musicvideos", "VideoMusicArtist": "artists", "MusicArtist": "artists", "MusicAlbum": "albums", "Audio": "songs", "TvChannel": "videos", "musicvideos": "musicvideos", "tvshows": "tvshows", "Folder": "files", "All": "files", "homevideos": "files", "Playlist": "playlists", "Trailer": "videos", "Person": "actors", "videos": "videos", "music": "songs", "Audios": "songs", "Videos": "videos"}
@@ -535,11 +535,12 @@ def add_MergedFolder(ItemsListings, Item, ServerId, Path):
 
     # Kodi's synced tvshow_view can carry a bogus premiere date (1969-12-31)
     # and no studios. Prefer the original Emby item for the visible metadata.
-    EmbyData = {}
-    try:
-        EmbyData = utils.EmbyServers[ServerId].API.get_Item(Item['Id'], (Item['Type'],), False, False, True) or {}
-    except Exception as Error:
-        xbmc.log(f"EMBY.helper.pluginmenu: MergedVideo metadata failed: {Error}", 2) # LOGWARNING
+    Cached = mergedcache.Get(ServerId, Item['Id'], Item['Type'])
+    EmbyData = Cached.get('Item') if Cached else {}
+    CachedStreams = Cached.get('Streams') if Cached else []
+
+    if not Cached:
+        mergedcache.Prefetch(ServerId, Item['Id'], Item['Type'])
 
     PremiereDate = str(EmbyData.get('PremiereDate') or TagValue('getPremiered', ''))[:10]
     Year = EmbyData.get('ProductionYear') or TagValue('getYear', 0)
@@ -564,18 +565,11 @@ def add_MergedFolder(ItemsListings, Item, ServerId, Path):
         ListItem.setArt(Art)
     ListItem.setInfo('video', Info)
 
-    try:
-        FirstEpisode = next(utils.EmbyServers[ServerId].API.get_Items(Item['Id'], ("Episode",), True, {"Limit": 1, "Fields": "MediaSources"}, None, None, True), None)
-        MediaSources = (FirstEpisode or {}).get('MediaSources') or []
-
-        if MediaSources:
-            for Stream in MediaSources[0].get('MediaStreams', []):
-                if Stream.get('Type') == "Video":
-                    ListItem.addStreamInfo('video', {'codec': Stream.get('Codec', ''), 'width': Stream.get('Width', 0), 'height': Stream.get('Height', 0)})
-                elif Stream.get('Type') == "Audio":
-                    ListItem.addStreamInfo('audio', {'codec': Stream.get('Codec', ''), 'channels': Stream.get('Channels', 0), 'language': Stream.get('Language', '')})
-    except Exception as Error:
-        xbmc.log(f"EMBY.helper.pluginmenu: MergedVideo stream details failed: {Error}", 2) # LOGWARNING
+    for Stream in CachedStreams:
+        if Stream.get('Type') == "Video":
+            ListItem.addStreamInfo('video', {'codec': Stream.get('Codec', ''), 'width': Stream.get('Width', 0), 'height': Stream.get('Height', 0)})
+        elif Stream.get('Type') == "Audio":
+            ListItem.addStreamInfo('audio', {'codec': Stream.get('Codec', ''), 'channels': Stream.get('Channels', 0), 'language': Stream.get('Language', '')})
 
     Label2 = ' · '.join(str(Value) for Value in (Info['year'], Info['genre'], Info['rating']) if Value)
     if Label2:

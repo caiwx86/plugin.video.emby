@@ -22,6 +22,7 @@ recover Fuse3 videodb smart-playlist URLs to the real library file on replay
 infer missing FLAC channels from stream titles and prefer the better track within the default language
 prefer Kodi-exposed audio stream details when selecting default audio
 apply Emby default -> original-language -> Kodi-language priority for audio; Kodi-language -> Emby-default priority for subtitles
+prewarm/cache merged-library metadata so opening the node does not block on API calls
 CoreELEC 21 / Kodi 21 automatic release workflow
 native/direct SMB, NFS, WebDAV and HTTP video playback fixes
 ISO/HTTP playback and path substitution fixes

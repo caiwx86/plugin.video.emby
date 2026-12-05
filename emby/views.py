@@ -1,7 +1,7 @@
 from urllib.parse import quote
 import xbmcvfs
 import xbmc
-from helper import utils
+from helper import utils, mergedcache
 from database import dbio
 
 NodexIndexAlphabet = {"0": "02", "1": "03", "2": "04", "3": "05", "4": "06", "5": "07", "6": "08", "7": "09", "8": "10", "9": "11", "a": "12", "b": "13", "c": "14", "d": "15", "e": "16", "f": "17", "g": "18", "h": "19", "i": "20", "j": "21", "k": "22", "l": "23", "m": "24", "n": "25", "o": "26", "p": "27", "q": "28", "r": "29", "s": "30", "t": "31", "u": "32", "v": "33", "w": "34", "x": "35", "y": "36", "z": "37"}
@@ -366,6 +366,7 @@ class Views:
         Data += '</node>\n'
         utils.writeFile(FilePath, Data.encode("utf-8"))
         self.Nodes['NodesSynced'].append({'title': f"{view['Name']}(video)", 'path': f"library://video/emby_video_{view['FilteredName']}.xml/", 'icon': view['Icon']})
+        mergedcache.PrewarmLibrary(ServerId, library_id)
 
     def update_nodes(self):
         self.Nodes = {"NodesDynamic": [], "NodesSynced": []}
