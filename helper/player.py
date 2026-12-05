@@ -6,6 +6,7 @@ import uuid
 from urllib.parse import unquote_plus
 import json
 import xbmc
+import xbmcgui
 from database import dbio
 from emby import listitem, metadata, httpcache
 from core import common
@@ -200,6 +201,51 @@ PlayerLock = threading.Lock()
 Theme = {"PlayerId": -1, "KodiParentId": 0, "KodiParentType": "", "KodiId": 0, "KodiType": "", "EndTimeTicks": 0, "EmbyId": 0, "MediaSourceId": "", "Runtime": 0}
 
 # Player events (queued by monitor notifications)
+def ThemeOSDPanelFocus():
+    States = {}
+
+    while not utils.SystemShutdown:
+        xbmc.sleep(250)
+
+        if not playerops.XbmcPlayer.isPlaying():
+            States.clear()
+            continue
+
+        for WindowId, ControlId, Property in ((1146, 6206, "currentaudiostream"), (1147, 6207, "currentsubtitle")):
+            if not xbmc.getCondVisibility(f"Window.IsActive({WindowId})"):
+                States.pop(WindowId, None)
+                continue
+
+            try:
+                Result = utils.SendJson("Player.GetProperties", f'{{"playerid": {playerops.PlayerId}, "properties": ["{Property}"]}}', True)
+                Index = ((Result or {}).get("result") or {}).get(Property, {}).get("index", -1)
+
+                if Index is None or int(Index) < 0:
+                    continue
+
+                if States.get(WindowId) == int(Index):
+                    continue
+
+                if WindowId not in States:
+                    xbmc.sleep(800)
+
+                    if not xbmc.getCondVisibility(f"Window.IsActive({WindowId})"):
+                        continue
+
+                xbmc.executebuiltin(f"SetFocus({ControlId})")
+                xbmc.sleep(200)
+                xbmc.executeJSONRPC('{"jsonrpc":"2.0","method":"Input.ExecuteAction","params":{"action":"firstpage"},"id":1}')
+                xbmc.sleep(200)
+
+                for _ in range(max(0, min(int(Index), 40))):
+                    xbmc.executeJSONRPC('{"jsonrpc":"2.0","method":"Input.ExecuteAction","params":{"action":"down"},"id":1}')
+                    xbmc.sleep(60)
+
+                xbmc.executebuiltin(f"SetFocus({6006 if WindowId == 1146 else 6007})")
+                States[WindowId] = int(Index)
+            except Exception as Error:
+                xbmc.log(f"EMBY.helper.player: theme OSD focus failed: {Error}", 2) # LOGWARNING
+
 def PlayerCommands():
     if utils.DebugLog: xbmc.log("EMBY.helper.player (DEBUG): THREAD: --->[ player commands ]", 1) # LOGDEBUG
     global PlayerBusyDelay
@@ -1668,6 +1714,37 @@ def OpenRecoveredVideodbFile(IdName, KodiItemId):
     xbmc.sleep(1000)
     utils.SendJson("Player.Open", json.dumps({"item": {IdName: int(KodiItemId)}}), True)
 
+def RefreshThemeOSD():
+    try:
+        Value = str(time.time())
+        xbmc.executebuiltin(f"SetProperty(UID,{Value},1146)")
+        xbmc.executebuiltin(f"SetProperty(UID,{Value},1147)")
+    except Exception as Error:
+        xbmc.log(f"EMBY.helper.player: theme OSD refresh failed: {Error}", 2) # LOGWARNING
+
+def UpdateAudioState(KodiIndex):
+    EmbyIndex = (PlayingItem.get("IndexMappingAudioKodi") or {}).get(str(KodiIndex))
+    if EmbyIndex is not None:
+        PlayingItem.setdefault("EmbySessionData", {})["AudioStreamIndex"] = EmbyIndex
+        RefreshThemeOSD()
+
+def UpdateSubtitleState(KodiIndex, Enabled, EmbyIndex=None):
+    PlayingItem["SubtitleIndexKodi"] = KodiIndex
+    PlayingItem["SubtitleEnabled"] = bool(Enabled)
+    SessionData = PlayingItem.setdefault("EmbySessionData", {})
+
+    if not Enabled:
+        SessionData["SubtitleStreamIndex"] = -1
+        RefreshThemeOSD()
+        return
+
+    if EmbyIndex is None:
+        EmbyIndex = (PlayingItem.get("IndexMappingSubtitleKodi") or {}).get(str(KodiIndex))
+
+    if EmbyIndex is not None:
+        SessionData["SubtitleStreamIndex"] = EmbyIndex
+        RefreshThemeOSD()
+
 def SelectDefaultAudio(KodiId, KodiType, EmbyId):
     if KodiType not in ("movie", "episode", "musicvideo", "video", "videoversion"):
         return
@@ -1721,6 +1798,7 @@ def SelectDefaultAudio(KodiId, KodiType, EmbyId):
             if SelectedAudio and SelectedAudio.get("Index") is not None:
                 DefaultAudioLastPlaySession = PlaySessionId
                 utils.SendJson("Player.SetAudioStream", f'{{"playerid": {playerops.PlayerId}, "stream": {int(SelectedAudio["Index"])}}}', True)
+                UpdateAudioState(int(SelectedAudio["Index"]))
                 xbmc.log(f"EMBY.helper.player: [ SelectDefaultAudio ] {SelectedAudio.get('Language')} / {SelectedAudio.get('Codec')} / {SelectedAudio.get('Channels')}ch / {SelectedAudio.get('Index')}", 1) # LOGINFO
                 return
     except Exception as Error:
@@ -1759,6 +1837,7 @@ def SelectDefaultAudio(KodiId, KodiType, EmbyId):
 
     DefaultAudioLastPlaySession = PlaySessionId
     utils.SendJson("Player.SetAudioStream", f'{{"playerid": {playerops.PlayerId}, "stream": {int(KodiIndex)}}}', True)
+    UpdateAudioState(int(KodiIndex))
     xbmc.log(f"EMBY.helper.player: [ SelectDefaultAudio ] {SelectedAudio.get('Language')} / {SelectedAudio.get('DisplayTitle')} / {KodiIndex}", 1) # LOGINFO
 
 def ISOStreamWatcher(KodiId, KodiType, PlaySessionId, EmbyId):
@@ -1804,6 +1883,7 @@ def ISOStreamWatcher(KodiId, KodiType, PlaySessionId, EmbyId):
 
             if PreferredAudio and PreferredAudio.get("Index") is not None:
                 utils.SendJson("Player.SetAudioStream", f'{{"playerid": {playerops.PlayerId}, "stream": {int(PreferredAudio["Index"])}}}', True)
+                UpdateAudioState(int(PreferredAudio["Index"]))
                 xbmc.log(f"EMBY.helper.player: [ ISOStreamWatcher ] audio {PreferredAudio.get('Language')} / {PreferredAudio.get('Codec')} / {PreferredAudio.get('Channels')}ch / {PreferredAudio.get('Index')}", 1) # LOGINFO
 
             Settings = xmls.load_defaultvideosettings()
@@ -1822,6 +1902,7 @@ def ISOStreamWatcher(KodiId, KodiType, PlaySessionId, EmbyId):
 
             if PreferredSubtitle and PreferredSubtitle.get("index") is not None and (ShowSubtitles or utils.ForceDefaultSubtitle):
                 utils.SendJson("Player.SetSubtitle", f'{{"playerid": {playerops.PlayerId}, "subtitle": {int(PreferredSubtitle["index"])}, "enable": true}}', True)
+                UpdateSubtitleState(int(PreferredSubtitle["index"]), True)
                 xbmc.log(f"EMBY.helper.player: [ ISOStreamWatcher ] subtitle {PreferredSubtitle.get('language')} / {PreferredSubtitle.get('index')}", 1) # LOGINFO
 
             return
@@ -1935,7 +2016,7 @@ def AddNativeSubtitles(KodiId, KodiType, EmbyId):
     SubtitleAdded = False
     CounterSubTitle = 0
 
-    for Subtitle in SubtitleStreams:
+    for Subtitle in ([] if PreferredSubtitle and not PreferredSubtitle["external"] else SubtitleStreams):
         if not Subtitle["external"]:
             continue
 
@@ -1982,11 +2063,14 @@ def AddNativeSubtitles(KodiId, KodiType, EmbyId):
             SubtitleEnable = True
 
         playerops.EnableSubtitle(SubtitleEnable)
+        UpdateSubtitleState(PreferredSubtitleIndex, SubtitleEnable, PreferredSubtitle.get("Index") if PreferredSubtitle else None)
     elif SubtitleIndexSelect != -1:
         playerops.SelectSubtitle(SubtitleIndexSelect)
         playerops.EnableSubtitle(SubtitleEnable)
+        UpdateSubtitleState(SubtitleIndexSelect, SubtitleEnable)
     elif SubtitleAdded:
         playerops.EnableSubtitle(False)
+        UpdateSubtitleState(-1, False)
 
 def init_EmbyPlayback():
     if PlayingItem["EmbySessionData"]:
@@ -2023,5 +2107,6 @@ SkipIntroDialog.set_JumpFunction(jump_Intro)
 SkipIntroDialogEmbuary.set_JumpFunction(jump_Intro)
 SkipCreditsDialog.set_JumpFunction(jump_Credits)
 utils.start_thread(PlayerCommands, ())
+utils.start_thread(ThemeOSDPanelFocus, ())
 utils.start_thread(PositionTracker, ())
 utils.start_thread(DeleteContent, ())
