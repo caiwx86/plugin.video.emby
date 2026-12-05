@@ -12,7 +12,12 @@ def is_forced(Subtitle):
 
 def is_chinese(Subtitle):
     Text = language_text(Subtitle)
-    return any(Marker in Text for Marker in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho")) or Text.startswith("zh") or " zh" in Text or "zh-" in Text or "zh_" in Text or Text.endswith(" chi") or "chi-" in Text or "chi_" in Text
+    Language = str(Subtitle.get('language') or '').lower()
+
+    if Language in ("chi", "zho", "zh", "chs", "cht", "zh-cn", "zh_cn", "zh-tw", "zh_tw", "zh-hans", "zh-hant"):
+        return True
+
+    return any(Marker in Text for Marker in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho", "chs", "cht")) or Text.startswith("zh") or " zh" in Text or "zh-" in Text or "zh_" in Text or Text.endswith(" chi") or "chi-" in Text or "chi_" in Text
 
 def is_simplified_chinese(Subtitle):
     Text = language_text(Subtitle)
