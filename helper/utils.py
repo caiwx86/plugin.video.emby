@@ -251,6 +251,7 @@ LiveTVEnabled = False
 AssignEpisodePostersToTVShowPoster = False
 sslverify = False
 AddonModePath = "dav://127.0.0.1:57342/"
+LibraryPathSubstitutions = {}
 TranslationsCached = {}
 ScreenResolution = (1920, 1080)
 FavoriteQueue = None
@@ -281,6 +282,8 @@ MaxURILength = 1500
 SyncHighestResolutionAsDefault = True
 SyncLocalOverPlugins = True
 AutoSelectHighestResolution = False
+ForceDefaultSubtitle = True
+PreferDirectVideoPaths = True
 NotifyEvents = False
 followhttp = False
 followhttptimeout = 5
@@ -1182,12 +1185,90 @@ def valid_Filename(Filename):
 
     return Filename.translate(ForbiddenCharecters)
 
-def get_Filename(Path, NativeMode):
+def normalize_Path(Path):
+    if not Path:
+        return ""
+
+    Path = Path.replace("\\", "/")
+
+    if Path.startswith("//"):
+        Path = "smb://" + Path[2:]
+
+    if "://" in Path:
+        Protocol, Rest = Path.split("://", 1)
+        Path = f"{Protocol.lower()}://{Rest}"
+
+    return Path.rstrip("/")
+
+def get_OriginalPath(ServerId, Path):
+    Substitutions = LibraryPathSubstitutions.get(ServerId)
+
+    if not Substitutions or not Path:
+        return ""
+
+    PathNormalized = normalize_Path(Path)
+    PathCompare = PathNormalized.lower()
+
+    for SubstitutionFrom, SubstitutionTo in sorted(Substitutions, key=lambda Substitution: len(Substitution[1]), reverse=True):
+        ToNormalized = normalize_Path(SubstitutionTo)
+        ToCompare = ToNormalized.lower()
+
+        if not ToNormalized:
+            continue
+
+        if PathCompare == ToCompare or PathCompare.startswith(ToCompare + "/"):
+            Suffix = PathNormalized[len(ToNormalized):]
+
+            if "\\" in SubstitutionFrom:
+                Suffix = Suffix.replace("/", "\\")
+
+            return SubstitutionFrom.rstrip("/\\") + Suffix
+
+    return ""
+
+def get_MediaSourceId_by_Path(MediaSources, Path):
+    PathCompare = normalize_Path(Path).lower()
+
+    for MediaSource in MediaSources or []:
+        if normalize_Path(MediaSource.get("Path", "")).lower() == PathCompare:
+            return MediaSource.get("Id")
+
+    return None
+
+def get_SubstitutedPath(ServerId, Path):
+    Substitutions = LibraryPathSubstitutions.get(ServerId)
+
+    if not Substitutions or not Path:
+        return ""
+
+    PathNormalized = normalize_Path(Path)
+    PathCompare = PathNormalized.lower()
+
+    for SubstitutionFrom, SubstitutionTo in Substitutions:
+        FromNormalized = normalize_Path(SubstitutionFrom)
+
+        if not FromNormalized:
+            continue
+
+        FromCompare = FromNormalized.lower()
+
+        if PathCompare == FromCompare or PathCompare.startswith(FromCompare + "/"):
+            return SubstitutionTo.rstrip("/\\") + PathNormalized[len(FromNormalized):]
+
+    return ""
+
+def use_ISO_WebDAV(Path):
+    # In addon mode, HTTP(S)-sourced ISO files are played through the local
+    # WebDAV endpoint. SMB/NFS/local paths are left to Kodi (and to Kodi's
+    # path substitution), because Kodi can mount those directly.
+    return not useDirectPaths and (Path or "").lower().startswith(("http://", "https://"))
+
+def get_Filename(Path, NativeMode, UsePathSubstitution=False, ForceQuote=False):
     Separator = get_Path_Seperator(Path)
     Pos = Path.rfind(Separator)
     Filename = Path[Pos + 1:]
 
-    if not NativeMode and webservicemode != "pathsubstitution":
+    if not NativeMode and (ForceQuote or (not UsePathSubstitution and webservicemode != "pathsubstitution")):
         Filename = quote(Filename)
 
     return Filename
@@ -1337,6 +1418,7 @@ def InitSettings():
     load_settings_int('theme_fade_in')
     load_settings_int('theme_fade_out')
     load_settings_int('theme_delay')
+    load_settings_int('theme_volume')
     load_settings_int('theme_ThemeByContentDuration')
     load_settings_int('theme_volume')
     load_settings_int('trailer_playback')
@@ -1368,6 +1450,8 @@ def InitSettings():
     load_settings_bool('PauseRefreshInternetChannels')
     load_settings_bool('PauseRefreshGuide')
     load_settings_bool('PauseDownloadSubtitles')
+    load_settings_bool('ForceDefaultSubtitle')
+    load_settings_bool('PreferDirectVideoPaths')
     load_settings_bool('PauseLocalYTrailersDownloadTask')
     load_settings_bool('PauseTVLocalThemeSongDownloadTask')
     load_settings_bool('PauseLocalThemeVideosDownloadTask')

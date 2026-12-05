@@ -234,6 +234,15 @@ def set_path_filename(Item, ServerId, MediaSource, isDynamic=False):
         xbmc.log(f"EMBY.core.common: No path found: {Item['Type']} / {Item['Name']}", 1) # LOGINFO
 
     Item['KodiPath'] = Path
+    PathSubstituted = False
+
+    # Apply Emby library path substitution only in direct-video mode.
+    if utils.PreferDirectVideoPaths and not utils.useDirectPaths and ServerId and Item['Type'] in ("Movie", "Episode", "Video", "MusicVideo", "Trailer"):
+        SubstitutedPath = utils.get_SubstitutedPath(ServerId, Item['KodiPath'])
+
+        if SubstitutedPath:
+            Item['KodiPath'] = SubstitutedPath
+            PathSubstituted = True
 
     # Addonmode replace filextensions
     if Item['KodiPath'].endswith('.strm') and 'Container' in Item:
@@ -269,6 +278,11 @@ def set_path_filename(Item, ServerId, MediaSource, isDynamic=False):
         return
 
     Container = Item.get('Container', "")
+    IsISO = str(Container).lower() == 'iso' or KodiPathLower.endswith(".iso")
+    UseWebDAV = IsISO and utils.use_ISO_WebDAV(Item['KodiPath'])
+    UseDirectVideoPath = not IsISO and utils.PreferDirectVideoPaths and Item['Type'] in ("Movie", "Episode", "Video", "MusicVideo") and KodiPathLower.startswith(("smb://", "nfs://", "dav://", "davs://"))
+    UseSubstitutedVideoPath = utils.PreferDirectVideoPaths and PathSubstituted and Item['Type'] in ("Movie", "Episode", "Video", "MusicVideo", "Trailer") and KodiPathLower.startswith(("smb://", "nfs://", "dav://", "davs://"))
+    AddonModePath = "dav://127.0.0.1:57342/" if UseWebDAV else utils.AddonModePath
 
     # Special content type
     if Container == 'dvd':
@@ -292,7 +306,9 @@ def set_path_filename(Item, ServerId, MediaSource, isDynamic=False):
         return
 
     # Detect forced Nativemode
-    if Container == 'iso' or KodiPathLower.endswith(".iso"):
+    if UseWebDAV:
+        NativeMode = False
+    elif IsISO or UseDirectVideoPath or UseSubstitutedVideoPath:
         NativeMode = True
     elif KodiPathLower.startswith("dav://") or KodiPathLower.startswith("davs://"):
         NativeMode = True
@@ -307,7 +323,7 @@ def set_path_filename(Item, ServerId, MediaSource, isDynamic=False):
         else:
             Item['KodiFilename'] = "unknown.jpg"
     elif Item['KodiPath']:
-        Item['KodiFilename'] = utils.get_Filename(Item['KodiPath'], NativeMode)
+        Item['KodiFilename'] = utils.get_Filename(Item['KodiPath'], NativeMode, False, UseWebDAV)
     else: # channels
         Item['KodiFilename'] = "unknown.ts"
         NativeMode = False
@@ -357,12 +373,19 @@ def set_path_filename(Item, ServerId, MediaSource, isDynamic=False):
                     SubData[1].append(f"{KodiAudioStream['DisplayTitle'].replace(':', '<;>')}:{KodiAudioStream['codec'].replace(':', '<;>')}:{KodiAudioStream['BitRate'] or 0}:{KodiAudioStream['Index']}")
 
                 for KodiSubtitleStream in MediaSourceItem['KodiStreams']['Subtitle']:
-                    if KodiSubtitleStream['forced']:
+                    # Keep "default" as the sixth field so metadata cached by earlier
+                    # fork versions stays readable; "forced" is appended as seventh.
+                    if KodiSubtitleStream.get('default', False):
+                        isDefault = 1
+                    else:
+                        isDefault = 0
+
+                    if KodiSubtitleStream.get('forced', False):
                         isForced = 1
                     else:
                         isForced = 0
 
-                    SubData[2].append(f"{KodiSubtitleStream['language'].replace(':', '<;>')}:{KodiSubtitleStream['DisplayTitle'].replace(':', '<;>')}:{KodiSubtitleStream['external']}:{KodiSubtitleStream['Index']}:{KodiSubtitleStream['codec'].replace(':', '<;>')}:{isForced}")
+                    SubData[2].append(f"{KodiSubtitleStream['language'].replace(':', '<;>')}:{KodiSubtitleStream['DisplayTitle'].replace(':', '<;>')}:{KodiSubtitleStream['external']}:{KodiSubtitleStream['Index']}:{KodiSubtitleStream['codec'].replace(':', '<;>')}:{isDefault}:{isForced}")
 
                 SubData[0] = "><".join(SubData[0])
                 SubData[1] = "><".join(SubData[1])
@@ -374,20 +397,20 @@ def set_path_filename(Item, ServerId, MediaSource, isDynamic=False):
             MetaFolder += f"-{MetadataSub}"
 
         if Item['Type'] == "Series":
-            Item['KodiPathParent'] = f"{utils.AddonModePath}{Dynamic}tvshows/{ServerId}/{Item['LibraryId']}/"
-            Item['KodiPath'] = f"{utils.AddonModePath}{Dynamic}tvshows/{ServerId}/{Item['LibraryId']}/0/{Item['Id']}/"
+            Item['KodiPathParent'] = f"{AddonModePath}{Dynamic}tvshows/{ServerId}/{Item['LibraryId']}/"
+            Item['KodiPath'] = f"{AddonModePath}{Dynamic}tvshows/{ServerId}/{Item['LibraryId']}/0/{Item['Id']}/"
         elif Item['Type'] == "Episode":
-            Item['KodiPath'] = f"{utils.AddonModePath}{Dynamic}tvshows/{ServerId}/{Item['LibraryId']}/{Item['SeriesId']}/{Item['Id']}/{MetaFolder}/"
+            Item['KodiPath'] = f"{AddonModePath}{Dynamic}tvshows/{ServerId}/{Item['LibraryId']}/{Item['SeriesId']}/{Item['Id']}/{MetaFolder}/"
         elif Item['Type'] == "Movie":
-            Item['KodiPath'] = f"{utils.AddonModePath}{Dynamic}movies/{ServerId}/{Item['LibraryId']}/0/{Item['Id']}/{MetaFolder}/"
+            Item['KodiPath'] = f"{AddonModePath}{Dynamic}movies/{ServerId}/{Item['LibraryId']}/0/{Item['Id']}/{MetaFolder}/"
         elif Item['Type'] == "Video":
-            Item['KodiPath'] = f"{utils.AddonModePath}{Dynamic}video/{ServerId}/{Item['LibraryId']}/0/{Item['Id']}/{MetaFolder}/"
+            Item['KodiPath'] = f"{AddonModePath}{Dynamic}video/{ServerId}/{Item['LibraryId']}/0/{Item['Id']}/{MetaFolder}/"
         elif Item['Type'] == "MusicVideo":
-            Item['KodiPath'] = f"{utils.AddonModePath}{Dynamic}musicvideos/{ServerId}/{Item['LibraryId']}/0/{Item['Id']}/{MetaFolder}/"
+            Item['KodiPath'] = f"{AddonModePath}{Dynamic}musicvideos/{ServerId}/{Item['LibraryId']}/0/{Item['Id']}/{MetaFolder}/"
         elif Item['Type'] == "TvChannel":
-            Item['KodiPath'] = f"{utils.AddonModePath}{Dynamic}livetv/{ServerId}/{Item['LibraryId']}/0/{Item['Id']}/{MetaFolder}/"
+            Item['KodiPath'] = f"{AddonModePath}{Dynamic}livetv/{ServerId}/{Item['LibraryId']}/0/{Item['Id']}/{MetaFolder}/"
         elif Item['Type'] == "Trailer":
-            Item['KodiPath'] = f"{utils.AddonModePath}{Dynamic}trailer/{ServerId}/{Item['LibraryId']}/0/{Item['Id']}/{MetaFolder}/"
+            Item['KodiPath'] = f"{AddonModePath}{Dynamic}trailer/{ServerId}/{Item['LibraryId']}/0/{Item['Id']}/{MetaFolder}/"
         elif Item['Type'] == "Audio":
             Item['KodiPath'] = f"http://127.0.0.1:57342/{Dynamic}audio/{ServerId}/{Item['LibraryId']}/0/{Item['Id']}/{MetaFolder}/"
 
@@ -400,7 +423,7 @@ def set_path_filename(Item, ServerId, MediaSource, isDynamic=False):
         if 'KodiPathParent' in Item:
             Item['KodiPathParent'] += "|redirect-limit=1000&failonerror=false"
 
-    if isHttpByEmby and utils.followhttp:
+    if isHttpByEmby and utils.followhttp and not UseWebDAV:
         Item['KodiPath'] = f'{Item["KodiPath"].replace("/emby_addon_mode/", "http://127.0.0.1:57342/").replace("dav://127.0.0.1:57342/", "http://127.0.0.1:57342/").replace("|redirect-limit=1000&failonerror=false", "")}|redirect-limit=1000&failonerror=false&connection-timeout={utils.followhttptimeout}'
         Item['KodiFullPath'] = f'{Item["KodiFullPath"].replace("/emby_addon_mode/", "http://127.0.0.1:57342/").replace("dav://127.0.0.1:57342/", "http://127.0.0.1:57342/").replace("|redirect-limit=1000&failonerror=false", "")}|redirect-limit=1000&failonerror=false&connection-timeout={utils.followhttptimeout}'
 

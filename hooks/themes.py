@@ -401,6 +401,12 @@ def reset_Focus():
 def PlaybackStop():
     global VolumeFade
     global VolumeFadeInInterrupt
+    global VolumeRestore
+
+    if VolumeRestore != -1:
+        VolumeOld = VolumeRestore
+    else:
+        VolumeOld = player.Volume
 
     # No theme played or theme already ended
     if not player.Theme["KodiId"] or not player.PlayItem[0]:
