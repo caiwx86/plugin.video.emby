@@ -213,6 +213,7 @@ def PlayerCommands():
 
                 EmbyId = 0
                 EmbyId, isAddonContent, isDynamic, EmbyType, MediaSources, CachedItem = find_EmbyContent(FullPath, KodiId, KodiType)
+                IsISO = str(FullPath).lower().endswith(".iso") or any(str(Source.get("Path", "")).lower().endswith(".iso") for Source in (MediaSources or []))
 
                 if PlayingItem["EmbyServer"] and PlayingItem["EmbySessionData"] and 'ItemId' in PlayingItem["EmbySessionData"]:
                     cache.update_userdata_Kodi(str(PlayingItem["EmbySessionData"]['ItemId']), PlayingItem["EmbyServer"].ServerData['ServerId'], PlayingItem["EmbySessionData"]['PositionTicks'] / 10000000.0, utils.currenttime(), None, PlayingItem["EmbySessionData"]['RunTimeTicks'] / 10000000.0, None)
@@ -354,7 +355,10 @@ def PlayerCommands():
                 # Init Playback
                 init_EmbyPlayback()
 
-                if not isAddonContent:
+                if IsISO:
+                    utils.start_thread(SelectDefaultAudio, (KodiId, KodiType, EmbyId))
+
+                if not isAddonContent or IsISO:
                     utils.start_thread(AddNativeSubtitles, (KodiId, KodiType, EmbyId))
 
                 if VideoPlayback == "CONTENT":
@@ -1478,6 +1482,71 @@ def find_EmbyContent(FullPath, KodiId, KodiType):
         return 0, isAddonContent, isDynamic, "", [], {}
 
     return 0, isAddonContent, isDynamic, "", [], {}
+
+def SelectDefaultAudio(KodiId, KodiType, EmbyId):
+    if KodiType not in ("movie", "episode", "musicvideo", "video", "videoversion"):
+        return
+
+    EmbyServer = PlayingItem.get("EmbyServer")
+    SessionData = PlayingItem.get("EmbySessionData") or {}
+
+    if not EmbyServer or not SessionData:
+        return
+
+    if not playerops.wait_AVStarted():
+        return
+
+    Result = utils.SendJson("Settings.GetSettingValue", '{"setting": "locale.audiolanguage"}', True)
+    Preference = str(((Result or {}).get("result") or {}).get("value") or "").lower()
+    MediaSourceId = SessionData.get("MediaSourceId")
+
+    try:
+        MediaSources = EmbyServer.API.get_PlaybackInfo(EmbyId)
+    except Exception as Error:
+        xbmc.log(f"EMBY.helper.player: Default audio metadata failed: {Error}", 2) # LOGWARNING
+        return
+
+    if not MediaSources:
+        return
+
+    MediaSource = next((Source for Source in MediaSources if Source.get("Id") == MediaSourceId), MediaSources[0])
+    AudioStreams = [Stream for Stream in MediaSource.get("MediaStreams", []) if Stream.get("Type") in ("Audio", "Default")]
+
+    if not AudioStreams:
+        return
+
+    def StreamText(Stream):
+        return f"{Stream.get('Language') or ''} {Stream.get('DisplayTitle') or ''}".lower()
+
+    def IsChinese(Stream):
+        Text = StreamText(Stream)
+        return any(Marker in Text for Marker in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho", "chi", "zh")) or Text.startswith("zh")
+
+    SelectedAudio = None
+
+    if Preference and Preference not in ("original", "none"):
+        if any(Marker in Preference for Marker in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho")) or Preference.startswith("zh") or Preference.startswith("chi"):
+            SelectedAudio = next((Stream for Stream in AudioStreams if IsChinese(Stream)), None)
+        else:
+            SelectedAudio = next((Stream for Stream in AudioStreams if Preference in StreamText(Stream)), None)
+
+    if not SelectedAudio:
+        SelectedAudio = next((Stream for Stream in AudioStreams if Stream.get("IsDefault", False)), None)
+
+    if not SelectedAudio:
+        return
+
+    IndexMappingAudioEmby = PlayingItem.get("IndexMappingAudioEmby") or {}
+    KodiIndex = IndexMappingAudioEmby.get(str(SelectedAudio.get("Index")))
+
+    if KodiIndex is None:
+        KodiIndex = AudioStreams.index(SelectedAudio)
+
+    if playerops.PlayerId == -1:
+        return
+
+    utils.SendJson("Player.SetAudioStream", f'{{"playerid": {playerops.PlayerId}, "stream": {int(KodiIndex)}}}', True)
+    xbmc.log(f"EMBY.helper.player: [ SelectDefaultAudio ] {SelectedAudio.get('Language')} / {SelectedAudio.get('DisplayTitle')} / {KodiIndex}", 1) # LOGINFO
 
 def AddNativeSubtitles(KodiId, KodiType, EmbyId):
     global NativeSubtitleLastPlaySession
