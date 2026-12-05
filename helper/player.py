@@ -357,6 +357,7 @@ def PlayerCommands():
 
                 if IsISO:
                     utils.start_thread(SelectDefaultAudio, (KodiId, KodiType, EmbyId))
+                    utils.start_thread(ISOStreamWatcher, (KodiId, KodiType, (PlayingItem.get("EmbySessionData") or {}).get("PlaySessionId", "")))
 
                 if not isAddonContent or IsISO:
                     utils.start_thread(AddNativeSubtitles, (KodiId, KodiType, EmbyId))
@@ -1496,6 +1497,11 @@ def SelectDefaultAudio(KodiId, KodiType, EmbyId):
     if not playerops.wait_AVStarted():
         return
 
+    # The Blu-ray/BD-J menu is a separate one-audio stream; the watcher below
+    # applies the preference once the real title starts.
+    if str(playerops.GetPlayerFilepath()).rstrip('/').endswith('/menu'):
+        return
+
     Result = utils.SendJson("Settings.GetSettingValue", '{"setting": "locale.audiolanguage"}', True)
     Preference = str(((Result or {}).get("result") or {}).get("value") or "").lower()
     MediaSourceId = SessionData.get("MediaSourceId")
@@ -1547,6 +1553,67 @@ def SelectDefaultAudio(KodiId, KodiType, EmbyId):
 
     utils.SendJson("Player.SetAudioStream", f'{{"playerid": {playerops.PlayerId}, "stream": {int(KodiIndex)}}}', True)
     xbmc.log(f"EMBY.helper.player: [ SelectDefaultAudio ] {SelectedAudio.get('Language')} / {SelectedAudio.get('DisplayTitle')} / {KodiIndex}", 1) # LOGINFO
+
+def ISOStreamWatcher(KodiId, KodiType, PlaySessionId):
+    # A Java/BD-J menu starts as a separate bluray://.../menu stream and Kodi
+    # does not emit a second AVStarted event when the feature starts. Wait for
+    # the real title streams, then apply the user's audio/subtitle preference.
+    if KodiType not in ("movie", "episode", "video", "videoversion"):
+        return
+
+    for _ in range(300):
+        if not xbmc.Player().isPlaying():
+            return
+
+        if (PlayingItem.get("EmbySessionData") or {}).get("PlaySessionId") != PlaySessionId:
+            return
+
+        Result = utils.SendJson("Player.GetProperties", f'{{"playerid": {playerops.PlayerId}, "properties": ["audiostreams", "subtitles", "currentaudiostream", "currentsubtitle", "subtitleenabled"]}}', True)
+        Properties = (Result or {}).get("result", {})
+        AudioStreams = Properties.get("audiostreams") or []
+        Subtitles = Properties.get("subtitles") or []
+        Path = playerops.GetPlayerFilepath()
+
+        # The menu normally exposes one audio stream; the feature exposes the
+        # full set. Also accept a non-menu path once it has subtitle streams.
+        if len(AudioStreams) > 1 or (Subtitles and not str(Path).rstrip("/").endswith("/menu")):
+            Preference = str(((utils.SendJson("Settings.GetSettingValue", '{"setting": "locale.audiolanguage"}', True) or {}).get("result") or {}).get("value") or "").lower()
+            PreferredAudio = None
+
+            if Preference and Preference not in ("original", "none"):
+                if any(Marker in Preference for Marker in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho")) or Preference.startswith("zh") or Preference.startswith("chi"):
+                    PreferredAudio = next((Stream for Stream in AudioStreams if any(Marker in f"{Stream.get('language', '')} {Stream.get('name', '')}".lower() for Marker in ("chinese", "chi", "zho", "zh", "中文", "汉语"))), None)
+                else:
+                    PreferredAudio = next((Stream for Stream in AudioStreams if Preference in f"{Stream.get('language', '')} {Stream.get('name', '')}".lower()), None)
+
+            if not PreferredAudio:
+                PreferredAudio = next((Stream for Stream in AudioStreams if Stream.get("isdefault", False)), None)
+
+            if PreferredAudio and PreferredAudio.get("index") is not None:
+                utils.SendJson("Player.SetAudioStream", f'{{"playerid": {playerops.PlayerId}, "stream": {int(PreferredAudio["index"])}}}', True)
+                xbmc.log(f"EMBY.helper.player: [ ISOStreamWatcher ] audio {PreferredAudio.get('language')} / {PreferredAudio.get('index')}", 1) # LOGINFO
+
+            Settings = xmls.load_defaultvideosettings()
+            SubtitlePreference = str(Settings.get("SubtitlesLanguage") or "").lower()
+            ShowSubtitles = bool(Settings.get("ShowSubtitles", False))
+            PreferredSubtitle = None
+
+            if SubtitlePreference:
+                if any(Marker in SubtitlePreference for Marker in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho")) or SubtitlePreference.startswith("zh") or SubtitlePreference.startswith("chi"):
+                    PreferredSubtitle = next((Stream for Stream in Subtitles if any(Marker in f"{Stream.get('language', '')} {Stream.get('name', '')}".lower() for Marker in ("chinese", "chi", "zho", "zh", "中文", "汉语"))), None)
+                else:
+                    PreferredSubtitle = next((Stream for Stream in Subtitles if SubtitlePreference in f"{Stream.get('language', '')} {Stream.get('name', '')}".lower()), None)
+
+            if not PreferredSubtitle:
+                PreferredSubtitle = next((Stream for Stream in Subtitles if Stream.get("isdefault", False)), None)
+
+            if PreferredSubtitle and PreferredSubtitle.get("index") is not None and ShowSubtitles:
+                utils.SendJson("Player.SetSubtitle", f'{{"playerid": {playerops.PlayerId}, "subtitle": {int(PreferredSubtitle["index"])}, "enable": true}}', True)
+                xbmc.log(f"EMBY.helper.player: [ ISOStreamWatcher ] subtitle {PreferredSubtitle.get('language')} / {PreferredSubtitle.get('index')}", 1) # LOGINFO
+
+            return
+
+        xbmc.sleep(1000)
 
 def AddNativeSubtitles(KodiId, KodiType, EmbyId):
     global NativeSubtitleLastPlaySession
