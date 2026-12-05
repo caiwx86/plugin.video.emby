@@ -10,6 +10,18 @@ minor sleep/wake improvement
 
 
 
+Fork patches (reapplied on upstream 12.5.4)
+=============
+complete mixed-library series metadata: use Emby premiere date/studios and first-episode video/audio stream details
+CoreELEC 21 / Kodi 21 automatic release workflow
+native/direct SMB, NFS, WebDAV and HTTP video playback fixes
+ISO/HTTP playback and path substitution fixes
+subtitle preference, default and forced subtitle handling
+Emby progress/history updates for direct and ISO playback
+pre-85cb skip intro/credits dialog styling
+merged library://video/ folder node for mixed movie/TV libraries
+
+
 12.5.3
 =============
 add theme volume adjustment
