@@ -20,6 +20,7 @@ fall back to Kodi UI language for ISO audio when audio language is original, usi
 prefer Dolby, DTS, FLAC, AAC and then more audio channels for all movie/episode default audio selection
 recover Fuse3 videodb smart-playlist URLs to the real library file on replay
 infer missing FLAC channels from stream titles and prefer the better track within the default language
+prefer Kodi-exposed audio stream details when selecting default audio
 CoreELEC 21 / Kodi 21 automatic release workflow
 native/direct SMB, NFS, WebDAV and HTTP video playback fixes
 ISO/HTTP playback and path substitution fixes

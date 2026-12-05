@@ -1638,6 +1638,23 @@ def SelectDefaultAudio(KodiId, KodiType, EmbyId):
                 Preference = str(xbmc.getLanguage(xbmc.ISO_639_1) or "").lower()
             except Exception:
                 Preference = ""
+    # Prefer the streams Kodi actually exposed after AV start. External
+    # FLAC tracks often omit Channels in Emby metadata but Kodi knows them.
+    try:
+        KodiResult = utils.SendJson("Player.GetProperties", f'{{"playerid": {playerops.PlayerId}, "properties": ["audiostreams"]}}', True)
+        KodiAudioStreams = ((KodiResult or {}).get("result") or {}).get("audiostreams") or []
+
+        if KodiAudioStreams:
+            SelectedAudio = SelectBestAudio(KodiAudioStreams, Preference)
+
+            if SelectedAudio and SelectedAudio.get("Index") is not None:
+                DefaultAudioLastPlaySession = PlaySessionId
+                utils.SendJson("Player.SetAudioStream", f'{{"playerid": {playerops.PlayerId}, "stream": {int(SelectedAudio["Index"])}}}', True)
+                xbmc.log(f"EMBY.helper.player: [ SelectDefaultAudio ] {SelectedAudio.get('Language')} / {SelectedAudio.get('Codec')} / {SelectedAudio.get('Channels')}ch / {SelectedAudio.get('Index')}", 1) # LOGINFO
+                return
+    except Exception as Error:
+        xbmc.log(f"EMBY.helper.player: Kodi audio streams failed: {Error}", 2) # LOGWARNING
+
     MediaSourceId = SessionData.get("MediaSourceId")
 
     try:
