@@ -6,6 +6,7 @@ import uuid
 from urllib.parse import unquote_plus
 import json
 import xbmc
+import xbmcgui
 from database import dbio
 from emby import listitem, metadata, httpcache
 from core import common
@@ -200,6 +201,46 @@ PlayerLock = threading.Lock()
 Theme = {"PlayerId": -1, "KodiParentId": 0, "KodiParentType": "", "KodiId": 0, "KodiType": "", "EndTimeTicks": 0, "EmbyId": 0, "MediaSourceId": "", "Runtime": 0}
 
 # Player events (queued by monitor notifications)
+def ThemeOSDPanelFocus():
+    LastWindow = 0
+
+    while not utils.SystemShutdown:
+        xbmc.sleep(250)
+
+        if not playerops.XbmcPlayer.isPlaying():
+            LastWindow = 0
+            continue
+
+        for WindowId, ControlId, Property in ((1146, 6206, "currentaudiostream"), (1147, 6207, "currentsubtitle")):
+            if not xbmc.getCondVisibility(f"Window.IsActive({WindowId})"):
+                if LastWindow == WindowId:
+                    LastWindow = 0
+                continue
+
+            if LastWindow == WindowId:
+                continue
+
+            try:
+                xbmc.sleep(800)
+
+                if not xbmc.getCondVisibility(f"Window.IsActive({WindowId})"):
+                    continue
+
+                Result = utils.SendJson("Player.GetProperties", f'{{"playerid": {playerops.PlayerId}, "properties": ["{Property}"]}}', True)
+                Index = ((Result or {}).get("result") or {}).get(Property, {}).get("index", -1)
+                xbmc.executebuiltin(f"SetFocus({ControlId})")
+                xbmc.sleep(200)
+                xbmc.executeJSONRPC('{"jsonrpc":"2.0","method":"Input.ExecuteAction","params":{"action":"firstpage"},"id":1}')
+                xbmc.sleep(200)
+
+                for _ in range(max(0, min(int(Index), 40))):
+                    xbmc.executeJSONRPC('{"jsonrpc":"2.0","method":"Input.ExecuteAction","params":{"action":"down"},"id":1}')
+                    xbmc.sleep(60)
+
+                LastWindow = WindowId
+            except Exception as Error:
+                xbmc.log(f"EMBY.helper.player: theme OSD focus failed: {Error}", 2) # LOGWARNING
+
 def PlayerCommands():
     if utils.DebugLog: xbmc.log("EMBY.helper.player (DEBUG): THREAD: --->[ player commands ]", 1) # LOGDEBUG
     global PlayerBusyDelay
@@ -2061,5 +2102,6 @@ SkipIntroDialog.set_JumpFunction(jump_Intro)
 SkipIntroDialogEmbuary.set_JumpFunction(jump_Intro)
 SkipCreditsDialog.set_JumpFunction(jump_Credits)
 utils.start_thread(PlayerCommands, ())
+utils.start_thread(ThemeOSDPanelFocus, ())
 utils.start_thread(PositionTracker, ())
 utils.start_thread(DeleteContent, ())
