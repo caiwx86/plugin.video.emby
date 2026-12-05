@@ -1504,6 +1504,19 @@ def SelectDefaultAudio(KodiId, KodiType, EmbyId):
 
     Result = utils.SendJson("Settings.GetSettingValue", '{"setting": "locale.audiolanguage"}', True)
     Preference = str(((Result or {}).get("result") or {}).get("value") or "").lower()
+
+    if not Preference or Preference in ("original", "none"):
+        LanguageSetting = str(((utils.SendJson("Settings.GetSettingValue", '{"setting": "locale.language"}', True) or {}).get("result") or {}).get("value") or "").lower()
+
+        if "zh" in LanguageSetting or "chinese" in LanguageSetting:
+            Preference = "chinese"
+        elif "en" in LanguageSetting or "english" in LanguageSetting:
+            Preference = "english"
+        else:
+            try:
+                Preference = str(xbmc.getLanguage(xbmc.ISO_639_1) or "").lower()
+            except Exception:
+                Preference = ""
     MediaSourceId = SessionData.get("MediaSourceId")
 
     try:
@@ -1578,6 +1591,19 @@ def ISOStreamWatcher(KodiId, KodiType, PlaySessionId):
         # full set. Also accept a non-menu path once it has subtitle streams.
         if len(AudioStreams) > 1 or (Subtitles and not str(Path).rstrip("/").endswith("/menu")):
             Preference = str(((utils.SendJson("Settings.GetSettingValue", '{"setting": "locale.audiolanguage"}', True) or {}).get("result") or {}).get("value") or "").lower()
+
+            if not Preference or Preference in ("original", "none"):
+                LanguageSetting = str(((utils.SendJson("Settings.GetSettingValue", '{"setting": "locale.language"}', True) or {}).get("result") or {}).get("value") or "").lower()
+
+                if "zh" in LanguageSetting or "chinese" in LanguageSetting:
+                    Preference = "chinese"
+                elif "en" in LanguageSetting or "english" in LanguageSetting:
+                    Preference = "english"
+                else:
+                    try:
+                        Preference = str(xbmc.getLanguage(xbmc.ISO_639_1) or "").lower()
+                    except Exception:
+                        Preference = ""
             PreferredAudio = None
 
             if Preference and Preference not in ("original", "none"):
