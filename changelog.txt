@@ -15,6 +15,7 @@ Fork patches (reapplied on upstream 12.5.4)
 complete mixed-library series metadata: use Emby premiere date/studios and first-episode video/audio stream details
 restore default audio language and default subtitle selection for ISO playback
 apply ISO audio/subtitle defaults after Blu-ray Java menus start the main feature
+honor ForceDefaultSubtitle when re-applying ISO subtitles
 CoreELEC 21 / Kodi 21 automatic release workflow
 native/direct SMB, NFS, WebDAV and HTTP video playback fixes
 ISO/HTTP playback and path substitution fixes

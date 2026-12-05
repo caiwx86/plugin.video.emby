@@ -1607,7 +1607,7 @@ def ISOStreamWatcher(KodiId, KodiType, PlaySessionId):
             if not PreferredSubtitle:
                 PreferredSubtitle = next((Stream for Stream in Subtitles if Stream.get("isdefault", False)), None)
 
-            if PreferredSubtitle and PreferredSubtitle.get("index") is not None and ShowSubtitles:
+            if PreferredSubtitle and PreferredSubtitle.get("index") is not None and (ShowSubtitles or utils.ForceDefaultSubtitle):
                 utils.SendJson("Player.SetSubtitle", f'{{"playerid": {playerops.PlayerId}, "subtitle": {int(PreferredSubtitle["index"])}, "enable": true}}', True)
                 xbmc.log(f"EMBY.helper.player: [ ISOStreamWatcher ] subtitle {PreferredSubtitle.get('language')} / {PreferredSubtitle.get('index')}", 1) # LOGINFO
 
