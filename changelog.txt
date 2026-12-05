@@ -18,6 +18,7 @@ apply ISO audio/subtitle defaults after Blu-ray Java menus start the main featur
 honor ForceDefaultSubtitle when re-applying ISO subtitles
 fall back to Kodi UI language for ISO audio when audio language is original, using locale.language
 prefer Dolby, DTS, FLAC, AAC and then more audio channels for all movie/episode default audio selection
+recover Fuse3 videodb smart-playlist URLs to the real library file on replay
 CoreELEC 21 / Kodi 21 automatic release workflow
 native/direct SMB, NFS, WebDAV and HTTP video playback fixes
 ISO/HTTP playback and path substitution fixes
