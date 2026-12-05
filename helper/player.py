@@ -1,18 +1,20 @@
 import threading
 import random
+import time
 import uuid
 from urllib.parse import unquote_plus
 import json
 import xbmc
 from database import dbio
-from emby import listitem, metadata
+from emby import listitem, metadata, httpcache
 from core import common
 from dialogs import skipintrocredits
-from . import utils, playerops, queue, cache, copy
+from . import utils, playerops, queue, cache, copy, subtitles, xmls
 TrackerPaused = False
 VideoPlayback = "READY"
 VideoPlaybackOld = "READY"
 PlaylistRemoveItem = -1
+PlaylistRemoveItemTime = 0
 Volume = 100
 Muted = False
 CloseDialog = False
@@ -29,11 +31,13 @@ PlayingItem = {"EmbySessionData": {}, "IntroStartPositionTicks": 0, "IntroEndPos
 PlayingItemInit = {"EmbySessionData": {}, "IntroStartPositionTicks": 0, "IntroEndPositionTicks": 0, "CreditsPositionTicks": 0, "EmbyServer": None, "KodiType": "", "Filename": "", "IndexMappingVideoEmby": {}, "IndexMappingVideoKodi": {}, "IndexMappingAudioEmby": {}, "IndexMappingAudioKodi": {}, "IndexMappingSubtitleEmby": {}, "IndexMappingSubtitleKodi": {}, "SubtitleEnabled": False, "SubtitleIndexKodi": 0}
 QueuedPlayingItem = {}
 MultiselectionDone = False
+MultiselectionTime = 0
+NativeSubtitleLastPlaySession = ""
 PlaylistIndexContent = -2
 EmbyPlaying = False
 SkipIntroJumpDone = False
 SkipCreditsJumpDone = False
-PlayerBusyDelay = 5
+PlayerBusyDelay = 0
 Trailers = []
 ItemKodiSkipUpdate = []
 PlayerEventsQueue = queue.Queue()
@@ -57,7 +61,9 @@ def PlayerCommands():
     global SkipIntroJumpDone
     global SkipCreditsJumpDone
     global PlaylistRemoveItem
+    global PlaylistRemoveItemTime
     global MultiselectionDone
+    global MultiselectionTime
     global QueuedPlayingItem
     global PlayingItemInit
     global Trailers
@@ -174,16 +180,36 @@ def PlayerCommands():
                 SkipIntroJumpDone = False
                 SkipCreditsJumpDone = False
 
-                # 3D, ISO etc. content from webserverice (addon mode)
+                # 3D, ISO etc. content from webservice (addon mode)
                 if PlaylistRemoveItem != -1:
-                    playerops.RemovePlaylistItem(1, PlaylistRemoveItem)
+                    if PlaylistRemoveItemTime and (time.time() - PlaylistRemoveItemTime) < 15:
+                        playerops.RemovePlaylistItem(1, PlaylistRemoveItem)
+                    else:
+                        xbmc.log(f"EMBY.helper.player: [ onAVStarted ] stale playlist item skipped: {PlaylistRemoveItem}", 1) # LOGINFO
+
                     PlaylistRemoveItem = -1
+                    PlaylistRemoveItemTime = 0
 
                 # multiselection done
                 if MultiselectionDone:
                     MultiselectionDone = False
+                    MultiselectionTime = 0
                     xbmc.log("EMBY.helper.player: --< [ onAVStarted ] multisiection done", 1) # LOGINFO
-                    continue
+                    QueuedFilename = QueuedPlayingItem.get("Filename", "")
+                    QueuedItemId = QueuedPlayingItem.get("EmbySessionData", {}).get("ItemId")
+                    QueuedPlaySessionId = QueuedPlayingItem.get("EmbySessionData", {}).get("PlaySessionId")
+                    PlayingItemId = PlayingItem.get("EmbySessionData", {}).get("ItemId")
+                    PlayingPlaySessionId = PlayingItem.get("EmbySessionData", {}).get("PlaySessionId")
+
+                    # LoadISO only queues the ISO item; the direct ISO can start
+                    # before the black placeholder consumed the flag. Let the
+                    # normal initialization run for the ISO so Emby session,
+                    # progress and history are created. A stale PlayingItem from
+                    # the previous playback must not suppress this.
+                    if (QueuedItemId and PlayingItemId == QueuedItemId and QueuedPlaySessionId and PlayingPlaySessionId == QueuedPlaySessionId) or not QueuedFilename or utils.normalize_Path(FullPath) != utils.normalize_Path(QueuedFilename):
+                        continue
+
+                    xbmc.log("EMBY.helper.player: [ onAVStarted ] initialize ISO/direct multiselection item", 1) # LOGINFO
 
                 EmbyId = 0
                 EmbyId, isAddonContent, isDynamic, EmbyType, MediaSources, CachedItem = find_EmbyContent(FullPath, KodiId, KodiType)
@@ -257,6 +283,7 @@ def PlayerCommands():
                                     playerops.Unpause()
                                 else: # Reload new multiversion
                                     MultiselectionDone = True
+                                    MultiselectionTime = time.time()
                                     Path = MediaSources[MediaIndex]['Path']
                                     ListItem = load_KodiItem("onAVStarted", KodiId, KodiType, CachedItem, MediaIndex)
 
@@ -326,6 +353,9 @@ def PlayerCommands():
 
                 # Init Playback
                 init_EmbyPlayback()
+
+                if not isAddonContent:
+                    utils.start_thread(AddNativeSubtitles, (KodiId, KodiType, EmbyId))
 
                 if VideoPlayback == "CONTENT":
                     VideoPlayback = "READY"
@@ -567,6 +597,10 @@ def PlayerCommands():
 
                     playerops.RemoteCommand(None, None, "stop")
                     playerops.Stopped = True
+                    MultiselectionDone = False
+                    MultiselectionTime = 0
+                    PlaylistRemoveItem = -1
+                    PlaylistRemoveItemTime = 0
 
                     if ResetPlayItem:
                         PlayItem = (0, "")
@@ -577,7 +611,10 @@ def PlayerCommands():
                     continue
 
                 if PlayingItem["EmbyServer"] and PlayingItem["EmbyServer"].EmbySession:
-                    playerops.RemoteCommand(PlayingItem["EmbyServer"].ServerData['ServerId'], PlayingItem["EmbyServer"].EmbySession[0]['Id'], "stop")
+                    utils.start_thread(
+                        playerops.RemoteCommand,
+                        (PlayingItem["EmbyServer"].ServerData['ServerId'], PlayingItem["EmbyServer"].EmbySession[0]['Id'], "stop")
+                    )
 
                 VideoPlaybackOld = VideoPlayback
 
@@ -740,6 +777,10 @@ def stop_playback(delete, PlaybackEnded):
     global Trailers
     global EmbyPlaying
     global PlayingItem
+    global MultiselectionDone
+    global MultiselectionTime
+    global PlaylistRemoveItem
+    global PlaylistRemoveItemTime
 
     if utils.DebugLog: xbmc.log(f"EMBY.helper.player (DEBUG): [ played info ] {PlayingItem}", 1) # LOGDEBUG
     PlayingItemLocal = copy.Object(PlayingItem)
@@ -747,8 +788,15 @@ def stop_playback(delete, PlaybackEnded):
     playerops.PlaybackRate[playerops.PlayerId] = 1.0
 
     if MultiselectionDone:
-        if utils.DebugLog: xbmc.log("EMBY.helper.player (DEBUG): stop_playback MultiselectionDone", 1) # LOGDEBUG
-        return
+        if MultiselectionTime and (time.time() - MultiselectionTime) < 5:
+            if utils.DebugLog: xbmc.log("EMBY.helper.player (DEBUG): stop_playback MultiselectionDone", 1) # LOGDEBUG
+            return
+
+        xbmc.log("EMBY.helper.player: stop_playback stale MultiselectionDone, reset", 1) # LOGINFO
+        MultiselectionDone = False
+        MultiselectionTime = 0
+        PlaylistRemoveItem = -1
+        PlaylistRemoveItemTime = 0
 
     if not PlayingItemLocal["EmbyServer"]:
         xbmc.log("EMBY.helper.player: stop_playback no PlayingItemLocal", 2) # LOGWARNING
@@ -770,7 +818,17 @@ def stop_playback(delete, PlaybackEnded):
     if not utils.RemoteMode:
         utils.ItemSkipUpdate.append(str(PlayingItemLocal["EmbySessionData"]['ItemId'])) # Skip Emby progress updates as Kodi keeps track
 
-    PlayingItemLocal["EmbyServer"].API.session_stop(PlayingItemLocal["EmbySessionData"])
+    # Drop the HTTP cache entry before the next playback can reuse it. The
+    # session stop itself stays asynchronous to keep closing playback fast.
+    if PlayingItemLocal["EmbySessionData"].get("PlaySessionId"):
+        httpcache.delete(PlayingItemLocal["EmbySessionData"]["PlaySessionId"])
+
+    utils.start_thread(
+        PlayingItemLocal["EmbyServer"].API.session_stop,
+        (PlayingItemLocal["EmbySessionData"],)
+    )
+    PlaylistRemoveItem = -1
+    PlaylistRemoveItemTime = 0
     close_SkipIntroDialog()
     close_SkipCreditsDialog()
 
@@ -932,11 +990,23 @@ def PositionTracker():
     global TrackerPaused
     global ProgressBarEnable
     global PicturePlaybackInit
+    global MultiselectionDone
+    global MultiselectionTime
+    global PlaylistRemoveItem
+    global PlaylistRemoveItemTime
     LoopCounter = 1
     if utils.DebugLog: xbmc.log("EMBY.helper.player (DEBUG): THREAD: --->[ position tracker ]", 1) # LOGDEBUG
     PlayerBusy = False
 
     while True:
+        # Reset stale multiselection state if the replacement item never starts.
+        if MultiselectionDone and (not MultiselectionTime or (time.time() - MultiselectionTime) > 15):
+            xbmc.log("EMBY.helper.player: reset stale multiselection state", 1) # LOGINFO
+            MultiselectionDone = False
+            MultiselectionTime = 0
+            PlaylistRemoveItem = -1
+            PlaylistRemoveItemTime = 0
+
         # Enable progress bars 5 seconds after playback stop
         if ProgressBarEnable == 0:
             if utils.DebugLog: xbmc.log("EMBY.helper.player [ position tracker ] eneable progress bars", 1) # LOGDEBUG
@@ -1137,7 +1207,9 @@ def load_KodiItem(TaskId, KodiItemId, Type, CachedItem, MediaSourceIndex):
 
 def replace_playlist_listitem(ListItem, Path):
     global PlaylistRemoveItem
+    global PlaylistRemoveItemTime
     PlaylistRemoveItem = playerops.GetPlaylistPosition(1) # old listitem will be removed after play next
+    PlaylistRemoveItemTime = time.time() if PlaylistRemoveItem != -1 else 0
     playerops.XbmcPlaylists[1].add(Path, ListItem, PlaylistRemoveItem + 1)
     load_queuePlayingItem()
 
@@ -1211,7 +1283,7 @@ def find_EmbyContent(FullPath, KodiId, KodiType):
                             "CanSeek": not bool(KodiType == "channel"),
                             "IsPaused": False,
                             "ItemId": EmbyId,
-                            "MediaSourceId": MediaSources[0]["Id"],
+                            "MediaSourceId": utils.get_MediaSourceId_by_Path(MediaSources, FullPath) or MediaSources[0]["Id"],
                             "PlaySessionId": str(uuid.uuid4()).replace("-", ""),
                             "PositionTicks": 0,
                             "RunTimeTicks": 0,
@@ -1307,7 +1379,7 @@ def find_EmbyContent(FullPath, KodiId, KodiType):
                     "CanSeek": not bool(KodiType == "channel"),
                     "IsPaused": False,
                     "ItemId": CachedItem['Id'],
-                    "MediaSourceId": CachedItem['MediaSources'][0]["Id"],
+                    "MediaSourceId": utils.get_MediaSourceId_by_Path(CachedItem['MediaSources'], FullPath) or CachedItem['MediaSources'][0]["Id"],
                     "PlaySessionId": str(uuid.uuid4()).replace("-", ""),
                     "PositionTicks": 0,
                     "RunTimeTicks": 0,
@@ -1349,7 +1421,21 @@ def find_EmbyContent(FullPath, KodiId, KodiType):
                 continue
 
             MediaSourceId = embydb.get_mediasourceid_by_path(FullPath)
+
+            if not MediaSourceId:
+                OriginalPath = utils.get_OriginalPath(ServerId, FullPath)
+
+                if OriginalPath:
+                    MediaSourceId = embydb.get_mediasourceid_by_path(OriginalPath)
+
             _, EmbyType, MediaSources = embydb.get_metadata_by_EmbyId_EmbyType(EmbyId, EmbyType)
+
+            if not MediaSourceId:
+                MediaSourceId = utils.get_MediaSourceId_by_Path(MediaSources, FullPath)
+
+            if not MediaSourceId and MediaSources:
+                MediaSourceId = MediaSources[0].get("Id")
+
             dbio.DBCloseRO(ServerId, "onAVStarted")
 
             if not EmbyType or ServerId not in utils.EmbyServers:
@@ -1392,6 +1478,149 @@ def find_EmbyContent(FullPath, KodiId, KodiType):
         return 0, isAddonContent, isDynamic, "", [], {}
 
     return 0, isAddonContent, isDynamic, "", [], {}
+
+def AddNativeSubtitles(KodiId, KodiType, EmbyId):
+    global NativeSubtitleLastPlaySession
+
+    if KodiType not in ("movie", "episode", "musicvideo", "video", "videoversion"):
+        return
+
+    EmbyServer = PlayingItem.get("EmbyServer")
+    SessionData = PlayingItem.get("EmbySessionData") or {}
+
+    if not EmbyServer or not SessionData:
+        return
+
+    if playerops.EmbyIdPlaying != int(EmbyId) or SessionData.get("ItemId") != int(EmbyId):
+        return
+
+    PlaySessionId = SessionData.get("PlaySessionId", "")
+
+    if PlaySessionId and PlaySessionId == NativeSubtitleLastPlaySession:
+        return
+
+    NativeSubtitleLastPlaySession = PlaySessionId
+    ServerId = EmbyServer.ServerData['ServerId']
+    MediaSourceId = SessionData.get("MediaSourceId")
+    Settings = xmls.load_defaultvideosettings()
+    SubtitlesLanguageDefault = (Settings.get("SubtitlesLanguage") or "").lower()
+    SubtitleEnableDefault = Settings.get("ShowSubtitles", False)
+    FileSettings = None
+    KodiFileId = None
+
+    try:
+        videodb = dbio.DBOpenRO("video", "AddNativeSubtitles")
+        KodiFileId = videodb.get_FileId_by_KodiId(KodiId, KodiType)
+
+        if KodiFileId:
+            FileSettings = videodb.get_FileSettings(KodiFileId)
+
+        dbio.DBCloseRO("video", "AddNativeSubtitles")
+    except Exception as Error:
+        xbmc.log(f"EMBY.helper.player: Native subtitle file settings failed: {Error}", 2) # LOGWARNING
+
+    SubtitleEnable = False
+    SubtitleIndexSelect = -1
+
+    if FileSettings and len(FileSettings) > 9:
+        SubtitleEnable = bool(FileSettings[9])
+        SubtitleIndexSelect = FileSettings[7] if FileSettings[7] is not None else -1
+    else:
+        SubtitleEnable = SubtitleEnableDefault
+
+    try:
+        MediaSources = EmbyServer.API.get_PlaybackInfo(EmbyId)
+    except Exception as Error:
+        xbmc.log(f"EMBY.helper.player: Native subtitle metadata failed: {Error}", 2) # LOGWARNING
+        return
+
+    if not MediaSources or playerops.EmbyIdPlaying != int(EmbyId):
+        return
+
+    MediaSource = next((Source for Source in MediaSources if Source.get("Id") == MediaSourceId), MediaSources[0])
+    SubtitleStreams = []
+
+    for Stream in MediaSource.get("MediaStreams", []):
+        if Stream.get("Type") != "Subtitle":
+            continue
+
+        SubtitleStreams.append({
+            "Index": str(Stream.get("Index", "0")),
+            "language": Stream.get("Language", "undefined"),
+            "DisplayTitle": Stream.get("DisplayTitle", "undefined"),
+            "external": bool(Stream.get("IsExternal", False)),
+            "Codec": Stream.get("Codec", "") or "srt",
+            "Default": bool(Stream.get("IsDefault", False)),
+            "Forced": bool(Stream.get("IsForced", False)),
+        })
+
+    if not SubtitleStreams:
+        return
+
+    xbmc.log(f"EMBY.helper.player: [ AddNativeSubtitles ] {ServerId} / {EmbyId} / {len(SubtitleStreams)}", 1) # LOGINFO
+    PreferredSubtitle, ChinesePreference = subtitles.get_PreferredSubtitle(SubtitleStreams, SubtitlesLanguageDefault)
+    PreferredSubtitleIndex = -1
+    SubtitleAdded = False
+    CounterSubTitle = 0
+
+    for Subtitle in SubtitleStreams:
+        if not Subtitle["external"]:
+            continue
+
+        CounterSubTitle += 1
+
+        if playerops.EmbyIdPlaying != int(EmbyId):
+            return
+
+        try:
+            BinaryData = EmbyServer.API.get_Subtitle_Binary(EmbyId, MediaSource.get("Id") or MediaSourceId, Subtitle["Index"], Subtitle["Codec"])
+
+            if not BinaryData:
+                continue
+
+            Language = Subtitle["language"]
+            Codec = Subtitle["Codec"]
+            Path = f"{utils.FolderEmbyTemp}{utils.valid_Filename(f'{CounterSubTitle}.{Language}.{Codec}')}"
+            utils.writeFile(Path, BinaryData)
+            SubtitleIndexAdded = playerops.AddSubtitle(Path)
+
+            if SubtitleIndexAdded != -1:
+                SubtitleAdded = True
+
+            if Subtitle is PreferredSubtitle:
+                PreferredSubtitleIndex = SubtitleIndexAdded
+        except Exception as Error:
+            xbmc.log(f"EMBY.helper.player: Native subtitle download failed: {Error}", 2) # LOGWARNING
+
+    if PreferredSubtitle and not PreferredSubtitle["external"]:
+        IndexMappingSubtitleEmby = dict(PlayingItem.get("IndexMappingSubtitleEmby", {}))
+        IndexMappingSubtitleKodi = dict(PlayingItem.get("IndexMappingSubtitleKodi", {}))
+
+        if playerops.wait_AVStarted():
+            _, _, _, UpdatedIndexMappingSubtitleEmby, _ = playerops.GetStreamInfo(IndexMappingSubtitleEmby, IndexMappingSubtitleKodi)
+
+            if UpdatedIndexMappingSubtitleEmby:
+                IndexMappingSubtitleEmby = UpdatedIndexMappingSubtitleEmby
+
+        PreferredSubtitleIndex = IndexMappingSubtitleEmby.get(str(PreferredSubtitle["Index"]), -1)
+
+    if playerops.EmbyIdPlaying != int(EmbyId) or (PlayingItem.get("EmbySessionData") or {}).get("ItemId") != int(EmbyId):
+        return
+
+    LanguagePreferred = subtitles.is_LanguagePreferred(PreferredSubtitle, SubtitlesLanguageDefault, ChinesePreference)
+
+    if PreferredSubtitleIndex != -1:
+        playerops.SelectSubtitle(PreferredSubtitleIndex)
+
+        if (subtitles.is_default(PreferredSubtitle) and (utils.ForceDefaultSubtitle or not FileSettings or SubtitleIndexSelect == -1)) or LanguagePreferred:
+            SubtitleEnable = True
+
+        playerops.EnableSubtitle(SubtitleEnable)
+    elif SubtitleIndexSelect != -1:
+        playerops.SelectSubtitle(SubtitleIndexSelect)
+        playerops.EnableSubtitle(SubtitleEnable)
+    elif SubtitleAdded:
+        playerops.EnableSubtitle(False)
 
 def init_EmbyPlayback():
     if PlayingItem["EmbySessionData"]:

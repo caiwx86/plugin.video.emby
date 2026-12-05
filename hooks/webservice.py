@@ -1,13 +1,14 @@
 import threading
+import time
 from urllib.parse import parse_qsl
 import uuid
 import socket
 import xbmc
 from database import dbio
 from emby import metadata, httpcache
-from helper import utils, context, playerops, pluginmenu, player, xmls, queue
+from helper import utils, context, playerops, pluginmenu, player, xmls, queue, subtitles
 DefaultVideoSettings = xmls.load_defaultvideosettings()
-SubtitlesLanguageDefault = DefaultVideoSettings.get("SubtitlesLanguage", "").lower()
+SubtitlesLanguageDefault = (DefaultVideoSettings.get("SubtitlesLanguage") or "").lower()
 SubtitleEnableDefault = DefaultVideoSettings.get('ShowSubtitles', False)
 sendOK = 'HTTP/1.1 200 OK\r\nServer: Emby-Next-Gen\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'.encode()
 sendNotFound = 'HTTP/1.1 404 Not Found\r\nServer: Emby-Next-Gen\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'.encode()
@@ -22,9 +23,41 @@ DelayedContent = {}
 DelayedContentLock = threading.Lock()
 EmbyIdCurrentlyPlaying = 0
 MaxWorkers = utils.WebserviceWorkers
-WorkerQueue = queue.Queue()
+WorkerQueue = queue.PriorityQueue()
 AsyncCommandQueue = queue.Queue()
 DelayedContentCondition = threading.Condition(threading.Lock())
+ImageExtensions = (".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".bmp", ".gif", ".tbn", ".tiff", ".webp", ".avif", ".heic", ".heif", ".apng", ".svg", ".svgz")
+
+def get_WorkerPriority(ClientSocket):
+    # Playback and API requests must not wait behind artwork requests.
+    if not hasattr(socket, "MSG_PEEK"):
+        return 0
+
+    try:
+        ClientSocket.setblocking(False)
+
+        try:
+            Data = ClientSocket.recv(1024, socket.MSG_PEEK)
+        finally:
+            ClientSocket.setblocking(True)
+    except Exception:
+        return 0
+
+    if not Data:
+        return 0
+
+    try:
+        RequestLine = Data.split(b"\r\n", 1)[0].decode("utf-8", "ignore")
+        Parts = RequestLine.split(" ")
+        Method = Parts[0].upper()
+        Path = Parts[1].lower() if len(Parts) > 1 else ""
+    except Exception:
+        return 0
+
+    if Method in ("GET", "HEAD") and ("/picture/" in Path or Path.split("?")[0].endswith(ImageExtensions)):
+        return 1
+
+    return 0
 xbmc.log(f"EMBY.hooks.webservice: Number of workers {MaxWorkers}", 1) # LOGINFO
 
 # Load binary files once
@@ -146,7 +179,7 @@ def close():
         AsyncCommandQueue.put("QUIT")
 
         for _ in range(MaxWorkers):
-            WorkerQueue.put("QUIT")
+            WorkerQueue.put(0, "QUIT")
 
         try:
             Socket.close()
@@ -167,7 +200,7 @@ def Listen():
         except:
             continue
 
-        WorkerQueue.put(ClinetSocket)
+        WorkerQueue.put(get_WorkerPriority(ClinetSocket), ClinetSocket)
 
     if utils.DebugLog: xbmc.log("EMBY.hooks.webservice (DEBUG): THREAD: ---<[ webservice/57342 ]", 1) # LOGDEBUG
 
@@ -175,13 +208,17 @@ def worker_Query(WorkerNumber):  # thread by caller
     if utils.DebugLog: xbmc.log(f"EMBY.hooks.webservice (DEBUG): THREAD: --->[ worker_Query/{WorkerNumber} ]", 1) # LOGDEBUG
 
     while Running:
-        Data = WorkerQueue.get()
+        client = WorkerQueue.get()
 
-        if Data == "QUIT":
+        if client == "QUIT":
             if utils.DebugLog: xbmc.log(f"EMBY.hooks.webservice (DEBUG): THREAD: ---<[ worker_Query/{WorkerNumber} ] quit", 1) # LOGDEBUG
             return
 
-        client = Data
+        try:
+            client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except:
+            pass
+
         client.settimeout(None)
         data = client.recv(16384).decode()
         if utils.DebugLog: xbmc.log(f"EMBY.hooks.webservice: [ worker_Query/{WorkerNumber} ] Incoming Data: {data}", 1) # LOGDEBUG
@@ -517,7 +554,6 @@ def worker_Query(WorkerNumber):  # thread by caller
     if utils.DebugLog: xbmc.log(f"EMBY.hooks.webservice (DEBUG): THREAD: ---<[ worker_Query/{WorkerNumber} ] not running", 1) # LOGDEBUG
 
 def LoadISO(MetaData, client): # native content
-    player.MultiselectionDone = True
     Path = MetaData['MediaSources'][MetaData['SelectionIndexMediaSource']][0]['Path']
 
     if Path.startswith('\\\\'):
@@ -527,11 +563,26 @@ def LoadISO(MetaData, client): # native content
     ListItem = player.load_KodiItem("LoadISO", MetaData['KodiId'], MetaData['KodiType'], None, 0)
 
     if not ListItem:
+        player.MultiselectionDone = False
+        player.MultiselectionTime = 0
+        player.PlaylistRemoveItem = -1
+        player.PlaylistRemoveItemTime = 0
         client.send(sendOK)
     else:
-        set_QueuedPlayingItem(MetaData, None)
-        player.replace_playlist_listitem(ListItem, MetaData['MediaSources'][MetaData['SelectionIndexMediaSource']][0]['Path'])
-        set_DelayedContent(MetaData['ETag'], get_MediaHandler(MetaData['Payload']), 1, MetaData['KodiId'])
+        try:
+            player.MultiselectionDone = True
+            player.MultiselectionTime = time.time()
+            set_QueuedPlayingItem(MetaData, None)
+            player.replace_playlist_listitem(ListItem, MetaData['MediaSources'][MetaData['SelectionIndexMediaSource']][0]['Path'])
+            set_DelayedContent(MetaData['ETag'], get_MediaHandler(MetaData['Payload']), 1, MetaData['KodiId'])
+        except Exception as Error:
+            xbmc.log(f"EMBY.hooks.webservice: LoadISO failed: {Error}", 3) # LOGERROR
+            player.MultiselectionDone = False
+            player.MultiselectionTime = 0
+            player.PlaylistRemoveItem = -1
+            player.PlaylistRemoveItemTime = 0
+            player.QueuedPlayingItem.clear()
+            client.send(sendOK)
 
 def build_Path(MetaData, Data):
     if "?" in Data:
@@ -552,8 +603,6 @@ def build_Path(MetaData, Data):
     return Path
 
 def send_redirect(client, MetaData, Data, AddCache=True):
-    utils.close_busyDialog()
-
     if AddCache:
         httpcache.add(MetaData, Data)
 
@@ -577,6 +626,9 @@ def send_redirect(client, MetaData, Data, AddCache=True):
         client.send(SendData)
     except:
         set_DelayedContent(MetaData['ETag'], SendData, 0, 0)
+
+    if utils.BusyDialogClose:
+        utils.start_thread(utils.close_busyDialog, ())
 
 def GetRequest(client, Payload, isDelayedContent, isPicture, isAudio, isVideo):
     # Delayed contents are used for user inputs (selection box for e.g. multicontent versions, transcoding selection etc.)
@@ -639,6 +691,7 @@ def GetRequest(client, Payload, isDelayedContent, isPicture, isAudio, isVideo):
     # Set player id
     if isVideo:
         player.PlaylistRemoveItem = -1
+        player.PlaylistRemoveItemTime = 0
         player.set_PlayerId({"player": {"playerid": 1}})
     elif isAudio:
         player.set_PlayerId({"player": {"playerid": 0}})
@@ -752,7 +805,10 @@ def GetRequest(client, Payload, isDelayedContent, isPicture, isAudio, isVideo):
             return
 
     if len(MetaData['MediaSources']) == 1 or utils.RemoteMode or (MetaData['MediaType'] in ("i", "v", "m") and not MetaData['isDynamic']): # no multiversion select for iso or movie/video -> Kodi takes care
-        if MetaData['MediaType'] == 'i':
+        # HTTP-sourced ISO files are addressed through the WebDAV endpoint.
+        # Let the webservice stream them instead of replacing the item with a
+        # native path, which Kodi cannot open in this mode.
+        if MetaData['MediaType'] == 'i' and not utils.use_ISO_WebDAV(MetaData['MediaSources'][MetaData['SelectionIndexMediaSource']][0]['Path']):
             if add_DelayedContent(MetaData, client):
                 return
 
@@ -794,16 +850,22 @@ def GetRequest(client, Payload, isDelayedContent, isPicture, isAudio, isVideo):
             return
 
     # check if multiselection must be forced as native
-    if MetaData['MediaSources'][MetaData['SelectionIndexMediaSource']][0]['Path'].lower().endswith(".iso"):
+    if MetaData['MediaSources'][MetaData['SelectionIndexMediaSource']][0]['Path'].lower().endswith(".iso") and not utils.use_ISO_WebDAV(MetaData['MediaSources'][MetaData['SelectionIndexMediaSource']][0]['Path']):
         LoadISO(MetaData, client)
         return
 
     LoadData(MetaData, client)
     return
 
-# Load SRT subtitles
+# Load the preferred external or embedded subtitle stream.
 def SubTitlesAdd(MetaData):
-    if not MetaData['MediaSources'][MetaData['SelectionIndexMediaSource']][3]:
+    MediaSource = MetaData['MediaSources'][MetaData['SelectionIndexMediaSource']]
+    SubtitleStreams = MediaSource[3]
+
+    if not SubtitleStreams:
+        return
+
+    if MetaData['EmbyId'] != EmbyIdCurrentlyPlaying:
         return
 
     CounterSubTitle = 0
@@ -820,45 +882,70 @@ def SubTitlesAdd(MetaData):
 
         if FileSettings:
             SubtitleEnable = bool(FileSettings[9])
-            SubtitleIndexSelect = FileSettings[7]
+            SubtitleIndexSelect = FileSettings[7] if FileSettings[7] is not None else -1
         else:
             SubtitleEnable = SubtitleEnableDefault
+    else:
+        SubtitleEnable = SubtitleEnableDefault
 
-    for Subtitle in MetaData['MediaSources'][MetaData['SelectionIndexMediaSource']][3]:
-        if Subtitle['external']:
-            CounterSubTitle += 1
+    # Shared with the native/direct-path subtitle task so HTTP and direct
+    # playback always choose the same default/Chinese subtitle.
+    PreferredSubtitle, ChinesePreference = subtitles.get_PreferredSubtitle(SubtitleStreams, SubtitlesLanguageDefault)
 
-            if Subtitle['language']:
-                SubtileLanguage = Subtitle['language']
-            else:
-                SubtileLanguage = "undefined"
+    PreferredSubtitleIndex = -1
 
-            BinaryData = utils.EmbyServers[MetaData['ServerId']].API.get_Subtitle_Binary(MetaData['EmbyId'], MetaData['MediaSources'][MetaData['SelectionIndexMediaSource']][0]['Id'], Subtitle['Index'], Subtitle['Codec'])
+    for CounterSubTitle, Subtitle in enumerate((Subtitle for Subtitle in SubtitleStreams if Subtitle['external']), 1):
+        Language = Subtitle.get('language') or "undefined"
+        Codec = Subtitle.get('Codec') or "srt"
 
-            if MetaData['EmbyId'] != EmbyIdCurrentlyPlaying: # check if Kodi is still playing the same file
-                del BinaryData
-                return
+        try:
+            BinaryData = utils.EmbyServers[MetaData['ServerId']].API.get_Subtitle_Binary(MetaData['EmbyId'], MediaSource[0]['Id'], Subtitle['Index'], Codec)
+        except Exception as Error:
+            xbmc.log(f"EMBY.hooks.webservice: Subtitle download failed: {Error}", 2) # LOGWARNING
+            continue
 
-            if BinaryData:
-                SubtitleCodec = Subtitle['Codec']
-                Path = f"{utils.FolderEmbyTemp}{utils.valid_Filename(f'{CounterSubTitle}.{SubtileLanguage}.{SubtitleCodec}')}"
-                utils.writeFile(Path, BinaryData)
-                del BinaryData
-                SubtitleIndexAdded = playerops.AddSubtitle(Path)
+        if MetaData['EmbyId'] != EmbyIdCurrentlyPlaying: # check if Kodi is still playing the same file
+            del BinaryData
+            return
+
+        if BinaryData:
+            Path = f"{utils.FolderEmbyTemp}{utils.valid_Filename(f'{CounterSubTitle}.{Language}.{Codec}')}"
+            utils.writeFile(Path, BinaryData)
+            del BinaryData
+            SubtitleIndexAdded = playerops.AddSubtitle(Path)
+
+            if SubtitleIndexAdded != -1:
                 SubtitleAdded = True
 
-                if SubtitleIndexSelect == -1:
-                    if SubtitlesLanguageDefault == "forced_only":
-                        if Subtitle.get('Forced', False):
-                            SubtitleIndexSelect = SubtitleIndexAdded
-                    elif SubtitlesLanguageDefault in Subtitle['DisplayTitle'].lower() or SubtitlesLanguageDefault in Subtitle['language'].lower():
-                        SubtitleIndexSelect = SubtitleIndexAdded
+            if Subtitle is PreferredSubtitle:
+                PreferredSubtitleIndex = SubtitleIndexAdded
 
-    if SubtitleIndexSelect != -1:
+    if PreferredSubtitle and not PreferredSubtitle['external']:
+        IndexMappingSubtitleEmby = dict(MediaSource[0].get('IndexMappingSubtitleEmby', {}))
+
+        if playerops.wait_AVStarted():
+            _, _, _, KodiMapping, _ = playerops.GetStreamInfo(IndexMappingSubtitleEmby, dict(MediaSource[0].get('IndexMappingSubtitleKodi', {})))
+
+            if KodiMapping:
+                IndexMappingSubtitleEmby = KodiMapping
+
+        PreferredSubtitleIndex = IndexMappingSubtitleEmby.get(str(PreferredSubtitle['Index']), -1)
+
+    LanguagePreferred = subtitles.is_LanguagePreferred(PreferredSubtitle, SubtitlesLanguageDefault, ChinesePreference)
+
+    if PreferredSubtitleIndex != -1:
+        playerops.SelectSubtitle(PreferredSubtitleIndex)
+
+        if (subtitles.is_default(PreferredSubtitle) and (utils.ForceDefaultSubtitle or not FileSettings or SubtitleIndexSelect == -1)) or LanguagePreferred:
+            SubtitleEnable = True
+
+        playerops.EnableSubtitle(SubtitleEnable)
+    elif SubtitleIndexSelect != -1:
         playerops.SelectSubtitle(SubtitleIndexSelect)
         playerops.EnableSubtitle(SubtitleEnable)
     elif SubtitleAdded:
         playerops.EnableSubtitle(False)
+
 
 def LoadData(MetaData, client):
     # Check transcoding
@@ -1164,6 +1251,9 @@ def wait_for_Embyserver(client, ServerId, MetaData):
                 CounterOnlineCondintion += 1
 
             CounterRetry += 1
+
+            if ServerId in utils.EmbyServers and utils.EmbyServers[ServerId].library.SettingsLoaded:
+                break
 
             if utils.SystemShutdown:
                 if utils.DebugLog: xbmc.log(f"EMBY.hooks.webservice (DEBUG): CONDITION: ---<[ EmbyServerOnlineCondition ] {ServerId} Kodi shutdown", 1)
