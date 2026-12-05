@@ -10,6 +10,34 @@ minor sleep/wake improvement
 
 
 
+Fork patches (reapplied on upstream 12.5.4)
+=============
+complete mixed-library series metadata: use Emby premiere date/studios and first-episode video/audio stream details
+restore default audio language and default subtitle selection for ISO playback
+apply ISO audio/subtitle defaults after Blu-ray Java menus start the main feature
+honor ForceDefaultSubtitle when re-applying ISO subtitles
+fall back to Kodi UI language for ISO audio when audio language is original, using locale.language
+prefer Dolby, DTS, FLAC, AAC and then more audio channels for all movie/episode default audio selection
+recover Fuse3 videodb smart-playlist URLs to the real library file on replay
+infer missing FLAC channels from stream titles and prefer the better track within the default language
+prefer Kodi-exposed audio stream details when selecting default audio
+apply Emby default -> original-language -> Kodi-language priority for audio; Kodi-language -> Emby-default priority for subtitles
+prewarm/cache merged-library metadata so opening the node does not block on API calls
+recognize Chinese subtitle language codes so Traditional Chinese is used when no Simplified subtitle exists
+select subtitles from Kodi's actual subtitle list instead of stale Emby index mappings
+sync selected audio/subtitle state back to the playback session for the theme OSD
+avoid adding external subtitles when an internal preferred subtitle already exists, preventing OSD index shifts
+refresh the theme OSD stream-list UID after audio/subtitle selection
+scroll the theme OSD stream panel to the selected audio/subtitle row without keeping row focus
+CoreELEC 21 / Kodi 21 automatic release workflow
+native/direct SMB, NFS, WebDAV and HTTP video playback fixes
+ISO/HTTP playback and path substitution fixes
+subtitle preference, default and forced subtitle handling
+Emby progress/history updates for direct and ISO playback
+pre-85cb skip intro/credits dialog styling
+merged library://video/ folder node for mixed movie/TV libraries
+
+
 12.5.3
 =============
 add theme volume adjustment
