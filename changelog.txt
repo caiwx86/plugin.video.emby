@@ -25,6 +25,7 @@ apply Emby default -> original-language -> Kodi-language priority for audio; Kod
 prewarm/cache merged-library metadata so opening the node does not block on API calls
 recognize Chinese subtitle language codes so Traditional Chinese is used when no Simplified subtitle exists
 select subtitles from Kodi's actual subtitle list instead of stale Emby index mappings
+sync selected audio/subtitle state back to the playback session for the theme OSD
 CoreELEC 21 / Kodi 21 automatic release workflow
 native/direct SMB, NFS, WebDAV and HTTP video playback fixes
 ISO/HTTP playback and path substitution fixes

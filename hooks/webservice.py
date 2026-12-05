@@ -940,11 +940,14 @@ def SubTitlesAdd(MetaData):
             SubtitleEnable = True
 
         playerops.EnableSubtitle(SubtitleEnable)
+        player.UpdateSubtitleState(PreferredSubtitleIndex, SubtitleEnable, PreferredSubtitle.get('Index') if PreferredSubtitle else None)
     elif SubtitleIndexSelect != -1:
         playerops.SelectSubtitle(SubtitleIndexSelect)
         playerops.EnableSubtitle(SubtitleEnable)
+        player.UpdateSubtitleState(SubtitleIndexSelect, SubtitleEnable)
     elif SubtitleAdded:
         playerops.EnableSubtitle(False)
+        player.UpdateSubtitleState(-1, False)
 
 
 def LoadData(MetaData, client):

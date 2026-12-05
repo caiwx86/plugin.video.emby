@@ -1668,6 +1668,26 @@ def OpenRecoveredVideodbFile(IdName, KodiItemId):
     xbmc.sleep(1000)
     utils.SendJson("Player.Open", json.dumps({"item": {IdName: int(KodiItemId)}}), True)
 
+def UpdateAudioState(KodiIndex):
+    EmbyIndex = (PlayingItem.get("IndexMappingAudioKodi") or {}).get(str(KodiIndex))
+    if EmbyIndex is not None:
+        PlayingItem.setdefault("EmbySessionData", {})["AudioStreamIndex"] = EmbyIndex
+
+def UpdateSubtitleState(KodiIndex, Enabled, EmbyIndex=None):
+    PlayingItem["SubtitleIndexKodi"] = KodiIndex
+    PlayingItem["SubtitleEnabled"] = bool(Enabled)
+    SessionData = PlayingItem.setdefault("EmbySessionData", {})
+
+    if not Enabled:
+        SessionData["SubtitleStreamIndex"] = -1
+        return
+
+    if EmbyIndex is None:
+        EmbyIndex = (PlayingItem.get("IndexMappingSubtitleKodi") or {}).get(str(KodiIndex))
+
+    if EmbyIndex is not None:
+        SessionData["SubtitleStreamIndex"] = EmbyIndex
+
 def SelectDefaultAudio(KodiId, KodiType, EmbyId):
     if KodiType not in ("movie", "episode", "musicvideo", "video", "videoversion"):
         return
@@ -1721,6 +1741,7 @@ def SelectDefaultAudio(KodiId, KodiType, EmbyId):
             if SelectedAudio and SelectedAudio.get("Index") is not None:
                 DefaultAudioLastPlaySession = PlaySessionId
                 utils.SendJson("Player.SetAudioStream", f'{{"playerid": {playerops.PlayerId}, "stream": {int(SelectedAudio["Index"])}}}', True)
+                UpdateAudioState(int(SelectedAudio["Index"]))
                 xbmc.log(f"EMBY.helper.player: [ SelectDefaultAudio ] {SelectedAudio.get('Language')} / {SelectedAudio.get('Codec')} / {SelectedAudio.get('Channels')}ch / {SelectedAudio.get('Index')}", 1) # LOGINFO
                 return
     except Exception as Error:
@@ -1759,6 +1780,7 @@ def SelectDefaultAudio(KodiId, KodiType, EmbyId):
 
     DefaultAudioLastPlaySession = PlaySessionId
     utils.SendJson("Player.SetAudioStream", f'{{"playerid": {playerops.PlayerId}, "stream": {int(KodiIndex)}}}', True)
+    UpdateAudioState(int(KodiIndex))
     xbmc.log(f"EMBY.helper.player: [ SelectDefaultAudio ] {SelectedAudio.get('Language')} / {SelectedAudio.get('DisplayTitle')} / {KodiIndex}", 1) # LOGINFO
 
 def ISOStreamWatcher(KodiId, KodiType, PlaySessionId, EmbyId):
@@ -1804,6 +1826,7 @@ def ISOStreamWatcher(KodiId, KodiType, PlaySessionId, EmbyId):
 
             if PreferredAudio and PreferredAudio.get("Index") is not None:
                 utils.SendJson("Player.SetAudioStream", f'{{"playerid": {playerops.PlayerId}, "stream": {int(PreferredAudio["Index"])}}}', True)
+                UpdateAudioState(int(PreferredAudio["Index"]))
                 xbmc.log(f"EMBY.helper.player: [ ISOStreamWatcher ] audio {PreferredAudio.get('Language')} / {PreferredAudio.get('Codec')} / {PreferredAudio.get('Channels')}ch / {PreferredAudio.get('Index')}", 1) # LOGINFO
 
             Settings = xmls.load_defaultvideosettings()
@@ -1822,6 +1845,7 @@ def ISOStreamWatcher(KodiId, KodiType, PlaySessionId, EmbyId):
 
             if PreferredSubtitle and PreferredSubtitle.get("index") is not None and (ShowSubtitles or utils.ForceDefaultSubtitle):
                 utils.SendJson("Player.SetSubtitle", f'{{"playerid": {playerops.PlayerId}, "subtitle": {int(PreferredSubtitle["index"])}, "enable": true}}', True)
+                UpdateSubtitleState(int(PreferredSubtitle["index"]), True)
                 xbmc.log(f"EMBY.helper.player: [ ISOStreamWatcher ] subtitle {PreferredSubtitle.get('language')} / {PreferredSubtitle.get('index')}", 1) # LOGINFO
 
             return
@@ -1982,11 +2006,14 @@ def AddNativeSubtitles(KodiId, KodiType, EmbyId):
             SubtitleEnable = True
 
         playerops.EnableSubtitle(SubtitleEnable)
+        UpdateSubtitleState(PreferredSubtitleIndex, SubtitleEnable, PreferredSubtitle.get("Index") if PreferredSubtitle else None)
     elif SubtitleIndexSelect != -1:
         playerops.SelectSubtitle(SubtitleIndexSelect)
         playerops.EnableSubtitle(SubtitleEnable)
+        UpdateSubtitleState(SubtitleIndexSelect, SubtitleEnable)
     elif SubtitleAdded:
         playerops.EnableSubtitle(False)
+        UpdateSubtitleState(-1, False)
 
 def init_EmbyPlayback():
     if PlayingItem["EmbySessionData"]:
