@@ -1,3 +1,4 @@
+import re
 import threading
 import random
 import time
@@ -54,13 +55,37 @@ def IsChineseAudio(Stream):
     Text = f"{Stream.get('Language') or ''} {Stream.get('DisplayTitle') or ''}".lower()
     return any(Token in Text for Token in ("chinese", "中文", "汉语", "漢語", "mandarin", "zho", "chi", "zh")) or Text.startswith("zh")
 
+def InferAudioChannels(Stream):
+    Channels = int(Stream.get("Channels") or Stream.get("channels") or 0)
+
+    if Channels:
+        return Channels
+
+    Text = f"{Stream.get('ChannelLayout') or ''} {Stream.get('Title') or ''} {Stream.get('DisplayTitle') or ''} {Stream.get('name') or ''}".lower()
+    Match = re.search(r"(\d+)\.(\d+)", Text)
+
+    if Match:
+        return int(Match.group(1)) + (1 if int(Match.group(2)) else 0)
+
+    Match = re.search(r"(\d+)\s*(?:ch|channels?)", Text)
+
+    if Match:
+        return int(Match.group(1))
+
+    if "stereo" in Text:
+        return 2
+    if "mono" in Text:
+        return 1
+
+    return 0
+
 def NormalizeAudioStream(Stream):
     return {
         "Index": Stream.get("Index", Stream.get("index")),
         "Language": Stream.get("Language") or Stream.get("language") or "",
         "DisplayTitle": Stream.get("DisplayTitle") or Stream.get("name") or "",
         "Codec": Stream.get("Codec") or Stream.get("codec") or "",
-        "Channels": int(Stream.get("Channels") or Stream.get("channels") or 0),
+        "Channels": InferAudioChannels(Stream),
         "BitRate": int(Stream.get("BitRate") or Stream.get("bitrate") or 0),
         "IsDefault": bool(Stream.get("IsDefault", Stream.get("isdefault", False)))
     }
@@ -80,10 +105,9 @@ def SelectBestAudio(Streams, Preference):
             Matching = [Stream for Stream in Streams if Preference in f"{Stream['Language']} {Stream['DisplayTitle']}".lower()]
 
     if not Matching:
-        Matching = [Stream for Stream in Streams if Stream["IsDefault"]]
-
-    if not Matching:
-        Matching = Streams[:1]
+        DefaultStreams = [Stream for Stream in Streams if Stream["IsDefault"]] or Streams
+        DefaultLanguage = next((Stream["Language"] for Stream in DefaultStreams if Stream["Language"]), "")
+        Matching = [Stream for Stream in Streams if Stream["Language"] == DefaultLanguage] or DefaultStreams
 
     return max(Matching, key=lambda Stream: (AudioFormatRank(Stream), Stream["Channels"], Stream["BitRate"]))
 
