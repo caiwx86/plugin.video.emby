@@ -1,3 +1,9 @@
+12.5.3.30
+=============
+fix the merged library://video/ series/season info panel: copy plot, year, rating and genres from the standard listitem metadata while using the existing KodiArtwork map for artwork
+
+
+
 12.5.3.4
 =============
 consolidate the fork changes from 4b17ec96 onward, keep the upstream 12.5.3 sync, direct/ISO/subtitle/progress fixes and automatic release workflow; keep the pre-85cb skip intro/credits beautification and remove the later style variants

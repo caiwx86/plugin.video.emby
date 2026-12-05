@@ -193,6 +193,13 @@ def browse(Handle, Id, query, ParentId, Content, ServerId, LibraryId, ContentSup
         ParentId = Id
         Unsorted = True
         RequestParams = (ParentId, ("Audio", "MusicVideo", "Video", "Episode", "Movie"), True, Extras, False, LibraryId)
+    elif query == 'MergedVideo':
+        Extras.update({"SortBy": "SortName"})
+        RequestParams = (ParentId, ("Movie", "Series"), True, Extras, False, LibraryId)
+    elif query == 'MergedSeason':
+        ParentId = Id
+        Extras.update({"SortBy": "SortName"})
+        RequestParams = (ParentId, ("Season",), True, Extras, False, LibraryId)
     elif query == "Video":
         Extras.update({"SortBy": "SortName"})
         RequestParams = (ParentId, ("Video",), True, Extras, False, LibraryId)
@@ -320,13 +327,38 @@ def browse(Handle, Id, query, ParentId, Content, ServerId, LibraryId, ContentSup
         Doublesfilter = set()
         RequestParams[3]["ContentSupported"] = ContentSupported # Update "Extra" Param
 
-        for Index, Item in enumerate(utils.EmbyServers[ServerId].API.get_Items_dynamic(*RequestParams), 1):
-            if query == "PlaylistStaggered":
-                sort_Item(Item, Doublesfilter, SortItems, True, Index)
-            else:
-                sort_Item(Item, Doublesfilter, SortItems, False, 0)
+        if query == "MergedVideo":
+            for Item in utils.EmbyServers[ServerId].API.get_Items_dynamic(*RequestParams):
+                if Item['Type'] == "Series":
+                    # Keep Series as a plugin folder so clicking it stays in
+                    # the add-on and opens the normal Season/Episode flow.
+                    params = {'id': Item['Id'], 'mode': 'browse', 'query': 'MergedSeason', 'server': ServerId, 'parentid': ParentId, 'content': Content, 'libraryid': LibraryId, 'contentsupported': 'video'}
+                    SeriesPath = f"plugin://plugin.video.emby-next-gen/?{urlencode(params)}"
 
-        ContentLoaded, WindowIdCheck, ContentSupported = group_Content(SortItems, ItemsListings, Content, ParentId, ServerId, LibraryId, Unsorted, Id, ContentSupported, WindowId, WindowIdCheck)
+                    add_MergedFolder(ItemsListings, Item, ServerId, SeriesPath)
+                else:
+                    ContentSupported = load_ListItem(ParentId, Item, ServerId, ItemsListings, Content, LibraryId, ContentSupported)
+
+            ContentLoaded = "tvshows"
+        elif query == "MergedSeason":
+            for Item in utils.EmbyServers[ServerId].API.get_Items_dynamic(*RequestParams):
+                if Item['Type'] != "Season":
+                    continue
+
+                params = {'id': Item['Id'], 'mode': 'browse', 'query': 'Episode', 'server': ServerId, 'parentid': ParentId, 'content': Content, 'libraryid': LibraryId, 'contentsupported': 'video'}
+                SeasonPath = f"plugin://plugin.video.emby-next-gen/?{urlencode(params)}"
+
+                add_MergedFolder(ItemsListings, Item, ServerId, SeasonPath)
+
+            ContentLoaded = "tvshows"
+        else:
+            for Index, Item in enumerate(utils.EmbyServers[ServerId].API.get_Items_dynamic(*RequestParams), 1):
+                if query == "PlaylistStaggered":
+                    sort_Item(Item, Doublesfilter, SortItems, True, Index)
+                else:
+                    sort_Item(Item, Doublesfilter, SortItems, False, 0)
+
+            ContentLoaded, WindowIdCheck, ContentSupported = group_Content(SortItems, ItemsListings, Content, ParentId, ServerId, LibraryId, Unsorted, Id, ContentSupported, WindowId, WindowIdCheck)
 
     Content = ContentLoaded or Content
 
@@ -481,6 +513,55 @@ def add_ListItem(ItemsListings, Label, Path, Artwork, HelpText):
     Item['ListItem'].setProperties({'IsFolder': 'true', 'IsPlayable': 'false'})
     Item['ListItem'].setArt({"thumb": Artwork, "fanart": "special://home/addons/plugin.service.emby-next-gen/resources/fanart.jpg", "landscape": Artwork or "special://home/addons/plugin.service.emby-next-gen/resources/fanart.jpg", "clearlogo": "special://home/addons/plugin.service.emby-next-gen/resources/clearlogo.png", "icon": Artwork})
     add_ItemsListings(ItemsListings, Item, UID)
+
+def add_MergedFolder(ItemsListings, Item, ServerId, Path):
+    # Build a standard listitem first (it knows how to read KodiMetadata* and
+    # Emby fields), then copy its info/artwork onto a new plugin-path item.
+    # The new item has no DB id, so Kodi does not resolve it to videodb.
+    common.set_KodiArtwork(Item, ServerId, True)
+    listitem.set_ListItem(Item, ServerId, "video")
+
+    TempItem = Item['ListItem']
+    Tag = TempItem.getVideoInfoTag()
+
+    def TagValue(Name, Default=""):
+        try:
+            return getattr(Tag, Name)()
+        except Exception:
+            return Default
+
+    IsSeries = Item['Type'] == 'Series'
+    Genres = TagValue('getGenres', []) or []
+    Info = {'title': TagValue('getTitle', Item.get('Name', '')), 'tvshowtitle': TagValue('getTvShowTitle', Item.get('Name', '')), 'plot': TagValue('getPlot', ''), 'year': TagValue('getYear', 0), 'premiered': TagValue('getPremiered', ''), 'rating': TagValue('getRating', 0), 'votes': TagValue('getVotes', 0), 'genre': ', '.join(Genres), 'duration': TagValue('getDuration', 0), 'playcount': TagValue('getPlayCount', 0), 'status': TagValue('getStatus', ''), 'mpaa': TagValue('getMpaa', ''), 'tagline': TagValue('getTagLine', ''), 'mediatype': 'tvshow' if IsSeries else 'season'}
+    if not IsSeries:
+        Info['season'] = TagValue('getSeason', 0)
+
+    ListItem = xbmcgui.ListItem(label=Item.get('Name', ''), offscreen=True, path=Path)
+    Artwork = Item.get('KodiArtwork', {})
+    Fanart = Artwork.get('fanart') or {}
+    if isinstance(Fanart, dict):
+        Fanart = next(iter(Fanart.values()), "")
+    Art = {'thumb': Artwork.get('thumb') or Artwork.get('poster'), 'poster': Artwork.get('poster'), 'fanart': Fanart, 'landscape': Artwork.get('landscape'), 'clearlogo': Artwork.get('clearlogo'), 'banner': Artwork.get('banner'), 'clearart': Artwork.get('clearart')}
+    Art = {Key: Value for Key, Value in Art.items() if Value}
+    if Art:
+        ListItem.setArt(Art)
+    ListItem.setInfo('video', Info)
+
+    Label2 = ' · '.join(str(Value) for Value in (Info['year'], Info['genre'], Info['rating']) if Value)
+    if Label2:
+        try:
+            ListItem.setLabel2(Label2)
+        except Exception:
+            pass
+
+    ListItem.setProperty('IsFolder', 'true')
+    ListItem.setProperty('IsPlayable', 'false')
+    ListItem.setContentLookup(False)
+
+    Item['KodiFullPath'] = Path
+    Item['IsFolder'] = True
+    Item['ListItem'] = ListItem
+    add_ItemsListings(ItemsListings, Item, ServerId)
 
 def get_EmbyServerList():
     ServerIds = []
