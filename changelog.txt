@@ -28,7 +28,7 @@ select subtitles from Kodi's actual subtitle list instead of stale Emby index ma
 sync selected audio/subtitle state back to the playback session for the theme OSD
 avoid adding external subtitles when an internal preferred subtitle already exists, preventing OSD index shifts
 refresh the theme OSD stream-list UID after audio/subtitle selection
-focus the theme OSD stream panel on the currently selected audio/subtitle row
+focus the theme OSD stream panel on the currently selected audio/subtitle row and follow later stream changes
 CoreELEC 21 / Kodi 21 automatic release workflow
 native/direct SMB, NFS, WebDAV and HTTP video playback fixes
 ISO/HTTP playback and path substitution fixes

@@ -202,32 +202,36 @@ Theme = {"PlayerId": -1, "KodiParentId": 0, "KodiParentType": "", "KodiId": 0, "
 
 # Player events (queued by monitor notifications)
 def ThemeOSDPanelFocus():
-    LastWindow = 0
+    States = {}
 
     while not utils.SystemShutdown:
         xbmc.sleep(250)
 
         if not playerops.XbmcPlayer.isPlaying():
-            LastWindow = 0
+            States.clear()
             continue
 
         for WindowId, ControlId, Property in ((1146, 6206, "currentaudiostream"), (1147, 6207, "currentsubtitle")):
             if not xbmc.getCondVisibility(f"Window.IsActive({WindowId})"):
-                if LastWindow == WindowId:
-                    LastWindow = 0
-                continue
-
-            if LastWindow == WindowId:
+                States.pop(WindowId, None)
                 continue
 
             try:
-                xbmc.sleep(800)
-
-                if not xbmc.getCondVisibility(f"Window.IsActive({WindowId})"):
-                    continue
-
                 Result = utils.SendJson("Player.GetProperties", f'{{"playerid": {playerops.PlayerId}, "properties": ["{Property}"]}}', True)
                 Index = ((Result or {}).get("result") or {}).get(Property, {}).get("index", -1)
+
+                if Index is None or int(Index) < 0:
+                    continue
+
+                if States.get(WindowId) == int(Index):
+                    continue
+
+                if WindowId not in States:
+                    xbmc.sleep(800)
+
+                    if not xbmc.getCondVisibility(f"Window.IsActive({WindowId})"):
+                        continue
+
                 xbmc.executebuiltin(f"SetFocus({ControlId})")
                 xbmc.sleep(200)
                 xbmc.executeJSONRPC('{"jsonrpc":"2.0","method":"Input.ExecuteAction","params":{"action":"firstpage"},"id":1}')
@@ -237,7 +241,7 @@ def ThemeOSDPanelFocus():
                     xbmc.executeJSONRPC('{"jsonrpc":"2.0","method":"Input.ExecuteAction","params":{"action":"down"},"id":1}')
                     xbmc.sleep(60)
 
-                LastWindow = WindowId
+                States[WindowId] = int(Index)
             except Exception as Error:
                 xbmc.log(f"EMBY.helper.player: theme OSD focus failed: {Error}", 2) # LOGWARNING
 
