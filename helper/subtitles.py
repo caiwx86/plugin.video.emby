@@ -55,6 +55,15 @@ def get_PreferredSubtitle(SubtitleStreams, SubtitlesLanguageDefault):
     if not PreferredSubtitle and Defaults:
         PreferredSubtitle = next((Subtitle for Subtitle in Defaults if Subtitle.get('external', False)), Defaults[0])
 
+    # Last resort: an external subtitle without any language tag
+    # (e.g. mkv tracks with Language=null and DisplayTitle like "(ASS)"),
+    # which is common for Chinese fansubs. Only used when a Chinese
+    # language preference is set, so other preferences are unaffected.
+    UnknownLanguages = ("", "undefined", "und", "misc")
+
+    if not PreferredSubtitle and ChinesePreference:
+        PreferredSubtitle = next((Subtitle for Subtitle in SubtitleStreams if Subtitle.get('external', False) and not is_forced(Subtitle) and str(Subtitle.get('language') or '').strip().lower() in UnknownLanguages), None)
+
     return PreferredSubtitle, ChinesePreference
 
 def is_LanguagePreferred(PreferredSubtitle, SubtitlesLanguageDefault, ChinesePreference):
