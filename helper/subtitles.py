@@ -1,5 +1,26 @@
+import re
+
 def language_text(Subtitle):
     return f"{Subtitle.get('DisplayTitle') or ''} {Subtitle.get('language') or ''}".lower()
+
+def has_foreign_language_hint(Subtitle):
+    Title = str(Subtitle.get('DisplayTitle') or '').lower()
+
+    if not Title:
+        return False
+
+    LatinMarkers = {"eng", "english", "jpn", "japanese", "kor", "korean", "fre", "fra", "french", "ger", "deu", "german", "spa", "spanish", "ita", "italian", "rus", "russian", "por", "portuguese", "tha", "thai", "vie", "vietnamese", "hin", "hindi"}
+
+    if any(Token in LatinMarkers for Token in re.split(r"[^a-z0-9]+", Title)):
+        return True
+
+    return any(Marker in Title for Marker in ("英文", "英语", "日文", "日语", "日語", "韩文", "韩语", "韓文", "韓語", "法语", "法語", "德语", "德文", "西班牙", "俄语", "俄文", "意大利", "葡萄牙", "泰语", "泰文", "越南"))
+
+def is_foreign_only(Subtitle):
+    # An untagged track whose title names a foreign language (and carries no
+    # Chinese marker) is evidence enough not to gamble on it being Chinese.
+    # Bilingual titles like "简体&English" keep the Chinese hint and stay eligible.
+    return has_foreign_language_hint(Subtitle) and not (is_chinese(Subtitle) or is_simplified_chinese(Subtitle) or is_traditional_chinese(Subtitle))
 
 def is_default(Subtitle):
     return Subtitle.get('Default', False) or Subtitle.get('default', False) or "(default" in str(Subtitle.get('DisplayTitle') or '').lower()
@@ -62,7 +83,7 @@ def get_PreferredSubtitle(SubtitleStreams, SubtitlesLanguageDefault):
     UnknownLanguages = ("", "undefined", "und", "misc")
 
     if not PreferredSubtitle and ChinesePreference:
-        PreferredSubtitle = next((Subtitle for Subtitle in SubtitleStreams if Subtitle.get('external', False) and not is_forced(Subtitle) and str(Subtitle.get('language') or '').strip().lower() in UnknownLanguages), None)
+        PreferredSubtitle = next((Subtitle for Subtitle in SubtitleStreams if Subtitle.get('external', False) and not is_forced(Subtitle) and not is_foreign_only(Subtitle) and str(Subtitle.get('language') or '').strip().lower() in UnknownLanguages), None)
 
     return PreferredSubtitle, ChinesePreference
 
