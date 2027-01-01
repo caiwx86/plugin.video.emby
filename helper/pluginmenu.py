@@ -341,16 +341,27 @@ def browse(Handle, Id, query, ParentId, Content, ServerId, LibraryId, ContentSup
 
             ContentLoaded = "tvshows"
         elif query == "MergedSeason":
-            for Item in utils.EmbyServers[ServerId].API.get_Items_dynamic(*RequestParams):
-                if Item['Type'] != "Season":
-                    continue
+            Seasons = [Item for Item in utils.EmbyServers[ServerId].API.get_Items_dynamic(*RequestParams) if Item['Type'] == "Season"]
 
-                params = {'id': Item['Id'], 'mode': 'browse', 'query': 'Episode', 'server': ServerId, 'parentid': ParentId, 'content': Content, 'libraryid': LibraryId, 'contentsupported': 'video'}
-                SeasonPath = f"plugin://plugin.video.emby-next-gen/?{urlencode(params)}"
+            if len(Seasons) == 1:
+                # Single-season series: skip the season folder and show the
+                # episode list directly. The URL keeps query=MergedSeason, so
+                # refreshing the window resolves through this same shortcut.
+                EpisodeExtras = dict(Extras)
+                EpisodeRequest = (Seasons[0]['Id'], ("Episode",), True, EpisodeExtras, False, LibraryId)
 
-                add_MergedFolder(ItemsListings, Item, ServerId, SeasonPath)
+                for Item in utils.EmbyServers[ServerId].API.get_Items_dynamic(*EpisodeRequest):
+                    sort_Item(Item, Doublesfilter, SortItems, False, 0)
 
-            ContentLoaded = "tvshows"
+                ContentLoaded, WindowIdCheck, ContentSupported = group_Content(SortItems, ItemsListings, Content, ParentId, ServerId, LibraryId, Unsorted, Id, ContentSupported, WindowId, WindowIdCheck)
+            else:
+                for Item in Seasons:
+                    params = {'id': Item['Id'], 'mode': 'browse', 'query': 'Episode', 'server': ServerId, 'parentid': ParentId, 'content': Content, 'libraryid': LibraryId, 'contentsupported': 'video'}
+                    SeasonPath = f"plugin://plugin.video.emby-next-gen/?{urlencode(params)}"
+
+                    add_MergedFolder(ItemsListings, Item, ServerId, SeasonPath)
+
+                ContentLoaded = "tvshows"
         else:
             for Index, Item in enumerate(utils.EmbyServers[ServerId].API.get_Items_dynamic(*RequestParams), 1):
                 if query == "PlaylistStaggered":
