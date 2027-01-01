@@ -509,6 +509,9 @@ def PlayerCommands():
                 if not isAddonContent or IsISO:
                     utils.start_thread(AddNativeSubtitles, (KodiId, KodiType, EmbyId))
 
+                if KodiType in ("movie", "episode"):
+                    utils.start_thread(VerifyDefaultSubtitle, (KodiId, KodiType, (PlayingItem.get("EmbySessionData") or {}).get("PlaySessionId", ""), EmbyId))
+
                 if VideoPlayback == "CONTENT":
                     VideoPlayback = "READY"
 
@@ -1987,6 +1990,72 @@ def AddNativeSubtitles(KodiId, KodiType, EmbyId):
         playerops.EnableSubtitle(SubtitleEnable)
     elif SubtitleAdded:
         playerops.EnableSubtitle(False)
+
+def VerifyDefaultSubtitle(KodiId, KodiType, PlaySessionId, EmbyId):
+    # Kodi can finish loading external subtitle tracks shortly after AVStarted
+    # and reset the subtitle state chosen by AddNativeSubtitles / ISOStreamWatcher.
+    # Re-check at 1s and 2s and restore the default/preferred subtitle if needed.
+    if KodiType not in ("movie", "episode") or not EmbyId or playerops.PlayerId == -1:
+        return
+
+    SessionData = PlayingItem.get("EmbySessionData") or {}
+
+    if not PlayingItem.get("EmbyServer") or SessionData.get("ItemId") != int(EmbyId):
+        return
+
+    if (SessionData.get("PlaySessionId") or "") != PlaySessionId:
+        return
+
+    Settings = xmls.load_defaultvideosettings()
+    SubtitlesLanguageDefault = (Settings.get("SubtitlesLanguage") or "").lower()
+
+    if not (Settings.get("ShowSubtitles", False) or utils.ForceDefaultSubtitle):
+        return
+
+    if not utils.ForceDefaultSubtitle: # Respect a per-file saved "subtitles off" state
+        try:
+            videodb = dbio.DBOpenRO("video", "VerifyDefaultSubtitle")
+            KodiFileId = videodb.get_FileId_by_KodiId(KodiId, KodiType)
+            FileSettings = videodb.get_FileSettings(KodiFileId) if KodiFileId else None
+            dbio.DBCloseRO("video", "VerifyDefaultSubtitle")
+
+            if FileSettings and len(FileSettings) > 9 and not bool(FileSettings[9]) and FileSettings[7] not in (None, -1):
+                return
+        except Exception as Error:
+            xbmc.log(f"EMBY.helper.player: VerifyDefaultSubtitle file settings failed: {Error}", 2) # LOGWARNING
+
+    for CheckSecond in (1, 2):
+        xbmc.sleep(1000)
+
+        if not xbmc.Player().isPlaying():
+            return
+
+        CurrentSession = PlayingItem.get("EmbySessionData") or {}
+
+        if CurrentSession.get("PlaySessionId") != PlaySessionId or playerops.EmbyIdPlaying != int(EmbyId) or playerops.PlayerId == -1:
+            return
+
+        Result = utils.SendJson("Player.GetProperties", f'{{"playerid": {playerops.PlayerId}, "properties": ["subtitles", "currentsubtitle", "subtitleenabled"]}}', True)
+        Properties = (Result or {}).get("result", {})
+        KodiSubtitles = Properties.get("subtitles") or []
+        CurrentSubtitle = Properties.get("currentsubtitle") or {}
+
+        if Properties.get("subtitleenabled", False) or not KodiSubtitles:
+            continue
+
+        PreferredIndex = GetKodiSubtitleIndex(SubtitlesLanguageDefault)
+
+        if PreferredIndex == -1:
+            PreferredIndex = next((Subtitle.get("index") for Subtitle in KodiSubtitles if Subtitle.get("isdefault", False)), -1)
+
+        if PreferredIndex == -1:
+            continue
+
+        if CurrentSubtitle.get("index") != PreferredIndex:
+            playerops.SelectSubtitle(PreferredIndex)
+
+        playerops.EnableSubtitle(True)
+        xbmc.log(f"EMBY.helper.player: [ VerifyDefaultSubtitle ] re-enabled subtitle {PreferredIndex} at {CheckSecond}s", 1) # LOGINFO
 
 def init_EmbyPlayback():
     if PlayingItem["EmbySessionData"]:
